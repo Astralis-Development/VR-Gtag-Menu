@@ -1,0 +1,134 @@
+# VR Gtag Menu
+
+A code-built, world-space VR menu board for Roblox — the `Workspace.Menu`
+model ported to a Rojo project.
+
+The board is a `Model` assembled at runtime: a plate, a title bar with rounded
+shoulders, up to six buttons per page, and previous/next page arrows. Nothing
+is hand-placed, so a menu can be spawned, re-skinned, paged and destroyed from
+a script.
+
+```
+src/shared/Menu.lua            -> ReplicatedStorage.Shared.Menu (ModuleScript)
+src/client/MenuDemo.client.lua -> StarterPlayerScripts.Client.MenuDemo (LocalScript)
+```
+
+## Run it
+
+```sh
+rokit install     # installs Rojo 7.7.1
+rojo serve        # then connect from Studio with the Rojo plugin
+```
+
+The original `Workspace.Menu` reference model is left untouched; the project
+only manages `ReplicatedStorage.Shared` and `StarterPlayerScripts.Client`.
+
+## Usage
+
+```lua
+local Menu = require(game.ReplicatedStorage.Shared.Menu)
+
+local menu = Menu.new({
+    Hand = "Right",          -- attribute only; placement is up to you
+    Title = "GTag Menu",
+    Parent = workspace,
+})
+
+menu:AddButton("Respawn", function(button)
+    print("respawn", button.Text)
+end)
+
+menu:PivotTo(CFrame.new(0, 5, -10))   -- plate center; board front faces -Z
+```
+
+### Constructing
+
+```lua
+-- Config table
+Menu.new{
+    Hand = "Left" | "Right",       -- default "Right"
+    Title = "Menu",                -- default "Menu"
+    MaxButtons = 6,                -- buttons per page, default 6
+    ButtonSpacing = 0.5,           -- studs between button centers, default 0.5
+    ButtonOffset = 0.1,            -- gap from the plate's top edge, default 0.1
+
+    PlateColor = Color3.fromRGB(91, 93, 105),
+    ButtonColor = Color3.fromRGB(99, 95, 98),
+    TextColor = Color3.fromRGB(255, 255, 255),
+    -- or Colors = { Plate = ..., Button = ..., Text = ... }
+
+    Parent = workspace,            -- default workspace; false keeps it detached
+    CFrame = CFrame.identity,      -- initial placement
+}
+
+-- Old positional style still works
+Menu.new("right", plateColor, buttonColor, textColor)
+```
+
+### Methods
+
+| Call | Result |
+| --- | --- |
+| `menu:AddButton(text, callback?)` | Adds a button on the next free slot, returns it |
+| `button:Press()` | Flashes, then runs `callback(button)` under `pcall` |
+| `button:SetText(text)` | Updates the label and part name |
+| `button:SetEnabled(bool)` | Shows or hides it from its page |
+| `menu:RemoveButton(button)` / `menu:ClearButtons()` | Removes buttons and reflows |
+| `menu:NextPage()` / `menu:PrevPage()` / `menu:SetPage(n)` | Paging, returns whether the page changed |
+| `menu:GetPage()` / `menu:GetPageCount()` | Current page state |
+| `menu:SetTitle(text)` | Updates the title bar |
+| `menu:PivotTo(cframe)` / `menu:GetPivot()` | Moves the whole board |
+| `menu:GetElementAtPoint(point, radius?)` | Button or arrow containing a world point |
+| `menu:ActivateAtPoint(point, radius?)` | Same, and presses it |
+| `menu:Raycast(origin, direction, distance?)` | First interactive element along a ray |
+| `menu:Destroy()` | Removes the model and empties the API |
+
+`menu.Model` is the generated `Model`; `menu.Plate`, `menu.NamePart` and
+`menu.NameLabel` are exposed for customisation.
+
+## Layout (ported values)
+
+All offsets are relative to the plate center. The board's front face is **-Z**.
+
+| Piece | Size | Offset | Color |
+| --- | --- | --- | --- |
+| `MenuBase` | 2 × 3.1 × 0.1 | `0, 0, 0` | `91, 93, 105` |
+| `NamePart` | 1.4 × 0.3 × 0.1 | `0, 1.7, 0` | `91, 93, 105` |
+| `RoundingRight` / `RoundingLeft` | 0.1 × 0.3 × 0.3 wedge | `±0.85, 1.7, 0`, rotated ±90° about Y | `91, 93, 105` |
+| Buttons | 1.8 × 0.4 × 0.1 | first `0, 1.25, -0.1`, step `-0.5` on Y | `99, 95, 98` |
+| `PreviousPage` | 1.8 × 0.4 × 0.1 | `-2, -0.75, -0.1` | `99, 95, 98` |
+| `NextPage` | 1.8 × 0.4 × 0.1 | `-2, -1.25, -0.1` | `99, 95, 98` |
+
+Each part gets a `SurfaceGui` on `Front` at 50 px/stud with a `DenkOne`
+`TextLabel` (`TextScaled`). Six buttons at `ButtonOffset = 0.1` and
+`ButtonSpacing = 0.5` exactly fill the plate; larger values can overflow.
+
+## Demo script
+
+`MenuDemo` shows the intended wiring:
+
+- **VR:** the board floats 0.2 studs above the left hand and faces the headset.
+  A white neon ball follows the right fingertip; touching a button presses it,
+  with a haptic pulse. Roblox's default controller models are disabled
+  (`VRService.ControllerModels`).
+- **Studio (no headset):** the board sits 2.5 studs in front of the camera and
+  left click presses buttons via `Menu:Raycast`.
+
+Eight placeholder buttons are added so the two-page layout is visible.
+
+## Differences from the original stub
+
+- `Part.BackgroundColor3` does not exist — the port uses `Part.Color`.
+- The button colour was aliased to the plate colour; the port uses the built
+  value `99, 95, 98` (the default `112, 108, 111` was never used).
+- Menus are `Model`s parented to `workspace` instead of a `Folder` named
+  `VR_Menu` in the DataModel, and the two `Rounding` parts now have unique names.
+- `MAX_BUTTONS`, `BUTTON_V_OFFSET` and `BUTTON_SPACING` are constructor
+  options; defaults match the `IntValue`/`NumberValue` children of `MenuBase`.
+- `ButtonTemplate` is no longer needed: its size, face and text styling are
+  applied to every generated button.
+- Button creation, paging and press callbacks are implemented.
+
+Verified in Studio against the reference model: part positions, sizes and
+colours match, and paging, hit-testing, raycasts, enabling and removal all
+behave.
