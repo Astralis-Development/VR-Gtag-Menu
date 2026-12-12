@@ -11,8 +11,12 @@
 		Next/Previous 1.8 x 0.4 x 0.1 page arrows, 1 stud left of the board
 
 	Everything is created at runtime, so a menu can be spawned, skinned, paged
-	and destroyed. See `MenuDemo.client.lua` for hand attachment and the
-	touch/mouse input wiring.
+	and destroyed.
+
+	VR is built in: when a headset is present the board follows the hand it is
+	on, stays hidden until that hand's grip (L1 / R1) is held, and presses
+	buttons with the opposite hand's fingertip. Roblox's controller models are
+	hidden, and presses pulse the haptics.
 
 		Menu.new(hand, plateColor, buttonColor, textColor)   -- old call style
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
@@ -20,7 +24,8 @@
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
 	ButtonOffset, PlateColor / ButtonColor / TextColor (or
 	Colors = { Plate, Button, Text }), Parent, CFrame, and the old
-	positional colors.
+	positional colors, plus VR / VRHeight / Haptics / Fingertip /
+	HideControllers.
 
 		menu:AddButton("Respawn", function(button) end)
 		menu:NextPage() / menu:PrevPage() / menu:SetPage(n)
@@ -28,10 +33,16 @@
 		menu:GetElementAtPoint(point, radius)
 		menu:ActivateAtPoint(point, radius)
 		menu:Raycast(origin, direction, distance)
+		menu:EnableVR() / menu:DisableVR() / menu:IsVRActive()
+		menu:SetVisible(bool) / menu:IsVisible()
 		menu:Destroy()
 ]]
 
+local HapticService = game:GetService("HapticService")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VRService = game:GetService("VRService")
 local Workspace = game:GetService("Workspace")
 
 local Menu = {}
@@ -72,6 +83,30 @@ local DEFAULTS = {
 	ButtonSpacing = 0.5,
 	ButtonOffset = 0.1,
 }
+
+local VR_DEFAULTS = {
+	HandHeight = 0.2,
+	FingertipRadius = 0.05,
+	FingertipForward = 0.06,
+}
+
+local USER_CFRAME = {
+	Left = Enum.UserCFrame.LeftHand,
+	Right = Enum.UserCFrame.RightHand,
+}
+
+local OPPOSITE_HAND = {
+	Left = "Right",
+	Right = "Left",
+}
+
+local GRIP_BUTTON = {
+	Left = Enum.KeyCode.ButtonL1,
+	Right = Enum.KeyCode.ButtonR1,
+}
+
+-- True once any menu has switched Roblox's hand models off.
+local controllersHidden = false
 
 -- Helpers --------------------------------------------------------------------
 
@@ -155,6 +190,39 @@ local function resolveColor(config, key, default)
 	return default
 end
 
+-- Returns the headset-space CFrame of a tracked hand, in world space, or nil.
+local function getUserCFrame(kind)
+	if not RunService:IsClient() then
+		return nil
+	end
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return nil
+	end
+	local ok, enabled = pcall(function()
+		return VRService.VREnabled
+	end)
+	if not ok or not enabled then
+		return nil
+	end
+	if not VRService:GetUserCFrameEnabled(kind) then
+		return nil
+	end
+	local offset = VRService:GetUserCFrame(kind)
+	if offset == CFrame.identity then
+		return nil
+	end
+	offset = offset.Rotation + offset.Position * camera.HeadScale
+	return camera.CFrame * offset
+end
+
+local function facePoint(from, target)
+	if (target - from).Magnitude < 0.1 then
+		return CFrame.new(from)
+	end
+	return CFrame.lookAt(from, target, Vector3.yAxis)
+end
+
 -- Menu -----------------------------------------------------------------------
 
 function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
@@ -181,6 +249,19 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.ButtonColor = resolveColor(config, "Button", DEFAULT_COLORS.Button)
 	self.TextColor = resolveColor(config, "Text", DEFAULT_COLORS.Text)
 
+	self.VR = config.VR ~= false
+	self.VRHeight = config.VRHeight or VR_DEFAULTS.HandHeight
+	self.Haptics = config.Haptics ~= false
+	self.Fingertip = config.Fingertip ~= false
+	self.FingertipRadius = config.FingertipRadius or VR_DEFAULTS.FingertipRadius
+	self.FingertipForward = config.FingertipForward or VR_DEFAULTS.FingertipForward
+	self.HideControllers = config.HideControllers ~= false
+
+	self.Visible = true
+	self._vrConnection = nil
+	self._fingertip = nil
+	self._hovering = nil
+
 	self.Pivot = CFrame.identity
 	self.Page = 1
 	self.PageCount = 1
@@ -204,10 +285,12 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	local roundingRight = newPart("RoundingRight", CORNER_SIZE, self.PlateColor, self.Model)
 	roundingRight.Shape = Enum.PartType.Wedge
 	self:_Place(roundingRight, CFrame.new(CORNER_X, NAME_Y, 0) * CFrame.Angles(0, -HALF_TURN, 0))
+	self.RoundingRight = roundingRight
 
 	local roundingLeft = newPart("RoundingLeft", CORNER_SIZE, self.PlateColor, self.Model)
 	roundingLeft.Shape = Enum.PartType.Wedge
 	self:_Place(roundingLeft, CFrame.new(-CORNER_X, NAME_Y, 0) * CFrame.Angles(0, HALF_TURN, 0))
+	self.RoundingLeft = roundingLeft
 
 	self.PreviousElement = self:_AddElement(
 		"PreviousPage",
@@ -238,6 +321,11 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	end
 	if parent then
 		self.Model.Parent = parent
+	end
+
+	self._parent = parent
+	if self.VR then
+		self:EnableVR()
 	end
 
 	return self
@@ -282,12 +370,214 @@ function Menu:_Reflow()
 		button.Page = math.ceil(index / self.MaxButtons)
 		button.Slot = ((index - 1) % self.MaxButtons) + 1
 		self:_Place(button.Part, CFrame.new(0, self:_SlotY(button.Slot), BUTTON_DEPTH))
-		button:_SetShown(button.Page == self.Page and button.Enabled)
+		button:_SetShown(self.Visible and button.Page == self.Page and button.Enabled)
 	end
 
 	local multiplePages = self.PageCount > 1
-	self.PreviousElement:_SetShown(multiplePages and self.Page > 1 and self.PreviousElement.Enabled)
-	self.NextElement:_SetShown(multiplePages and self.Page < self.PageCount and self.NextElement.Enabled)
+	self.PreviousElement:_SetShown(self.Visible and multiplePages and self.Page > 1 and self.PreviousElement.Enabled)
+	self.NextElement:_SetShown(self.Visible and multiplePages and self.Page < self.PageCount and self.NextElement.Enabled)
+end
+
+function Menu:_ApplyBoardVisibility()
+	local shown = self.Visible
+	for _, part in ipairs({ self.Plate, self.NamePart, self.RoundingLeft, self.RoundingRight }) do
+		part.Transparency = shown and 0 or 1
+		part.CanQuery = shown
+		part.CanTouch = shown
+	end
+	if self.NameLabel and self.NameLabel.Parent then
+		self.NameLabel.Parent.Enabled = shown
+	end
+end
+
+function Menu:SetVisible(visible)
+	visible = visible ~= false
+	if self.Visible == visible then
+		return false
+	end
+	self.Visible = visible
+	self:_ApplyBoardVisibility()
+	self:_Reflow()
+	if not visible then
+		self._hovering = nil
+	end
+	return true
+end
+
+function Menu:IsVisible()
+	return self.Visible
+end
+
+-- VR --------------------------------------------------------------------------
+-- When a headset is present the board rides on `Hand`, faces the camera, and
+-- only shows while that hand's grip button is held. The opposite hand's
+-- fingertip presses buttons. Everything runs off RenderStepped, client only.
+
+function Menu:EnableVR()
+	if self.Destroyed or self._vrConnection then
+		return false
+	end
+	if not RunService:IsClient() then
+		return false
+	end
+	local ok, enabled = pcall(function()
+		return VRService.VREnabled
+	end)
+	if not ok or not enabled then
+		return false
+	end
+
+	if self.HideControllers and not controllersHidden then
+		pcall(function()
+			VRService.ControllerModels = Enum.VRControllerModelMode.Disabled
+		end)
+		controllersHidden = true
+	end
+
+	if self.Fingertip then
+		self:_GetFingertip()
+	end
+	self:_SetFingertipVisible(false)
+	self:SetVisible(false)
+
+	self._vrConnection = RunService.RenderStepped:Connect(function()
+		self:_UpdateVR()
+	end)
+
+	return true
+end
+
+function Menu:DisableVR()
+	if self._vrConnection then
+		self._vrConnection:Disconnect()
+		self._vrConnection = nil
+	end
+	if self._fingertip then
+		self._fingertip:Destroy()
+		self._fingertip = nil
+	end
+	self._hovering = nil
+	if not self.Destroyed then
+		self:SetVisible(true)
+	end
+end
+
+function Menu:IsVRActive()
+	return self._vrConnection ~= nil
+end
+
+function Menu:_IsGripDown()
+	local ok, state = pcall(function()
+		return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+	end)
+	if not ok or type(state) ~= "table" then
+		return false
+	end
+
+	local key = GRIP_BUTTON[self.Hand]
+	for _, input in ipairs(state) do
+		if input.KeyCode == key and (input.UserInputState == Enum.UserInputState.Begin
+			or input.UserInputState == Enum.UserInputState.Change) then
+			return true
+		end
+	end
+	return false
+end
+
+function Menu:_GetFingertip()
+	if self._fingertip and self._fingertip.Parent then
+		return self._fingertip
+	end
+
+	local tip = Instance.new("Part")
+	tip.Name = "VR_MenuFingertip"
+	tip.Shape = Enum.PartType.Ball
+	tip.Size = Vector3.one * (self.FingertipRadius * 2)
+	tip.Anchored = true
+	tip.CanCollide = false
+	tip.CanQuery = false
+	tip.CanTouch = false
+	tip.CastShadow = false
+	tip.Material = Enum.Material.Neon
+	tip.Color = Color3.fromRGB(255, 255, 255)
+	tip.Transparency = 1
+	tip.Parent = self._parent or Workspace
+
+	self._fingertip = tip
+	return tip
+end
+
+function Menu:_SetFingertipVisible(visible)
+	local tip = self._fingertip
+	if not tip or not tip.Parent then
+		return
+	end
+	local transparency = (visible and self.Fingertip) and 0 or 1
+	if tip.Transparency ~= transparency then
+		tip.Transparency = transparency
+	end
+end
+
+function Menu:_Pulse(strength)
+	if not self.Haptics then
+		return
+	end
+	local motor = Enum.VibrationMotor.Small
+	pcall(function()
+		HapticService:SetMotor(Enum.UserInputType.Gamepad1, motor, strength or 0.6)
+	end)
+	task.delay(0.08, function()
+		pcall(function()
+			HapticService:SetMotor(Enum.UserInputType.Gamepad1, motor, 0)
+		end)
+	end)
+end
+
+function Menu:_UpdateVR()
+	if self.Destroyed then
+		return
+	end
+
+	local camera = Workspace.CurrentCamera
+	if not camera then
+		return
+	end
+
+	local handCFrame = getUserCFrame(USER_CFRAME[self.Hand])
+	if not handCFrame then
+		self:SetVisible(false)
+		self:_SetFingertipVisible(false)
+		return
+	end
+
+	local position = handCFrame.Position + Vector3.yAxis * self.VRHeight
+	self:PivotTo(facePoint(position, camera.CFrame.Position))
+	self:SetVisible(self:_IsGripDown())
+
+	local fingerCFrame = getUserCFrame(USER_CFRAME[OPPOSITE_HAND[self.Hand]])
+	if not fingerCFrame then
+		self:_SetFingertipVisible(false)
+		self._hovering = nil
+		return
+	end
+
+	local tip = (fingerCFrame * CFrame.new(0, 0, -self.FingertipForward)).Position
+	local fingertip = self._fingertip
+	if fingertip and fingertip.Parent then
+		fingertip.CFrame = CFrame.new(tip)
+	end
+	self:_SetFingertipVisible(true)
+
+	if not self.Visible then
+		self._hovering = nil
+		return
+	end
+
+	local element = self:GetElementAtPoint(tip, self.FingertipRadius)
+	if element and element ~= self._hovering and element:Press() then
+		self:_Pulse()
+	end
+	self._hovering = element
 end
 
 function Menu:PivotTo(cframe)
@@ -379,7 +669,7 @@ function Menu:SetTitle(title)
 end
 
 function Menu:GetElementAtPoint(point, radius)
-	if self.Destroyed then
+	if self.Destroyed or not self.Visible then
 		return nil
 	end
 	radius = radius or 0
@@ -409,7 +699,7 @@ function Menu:ActivateAtPoint(point, radius)
 end
 
 function Menu:Raycast(origin, direction, distance)
-	if self.Destroyed or direction.Magnitude < 1e-4 then
+	if self.Destroyed or not self.Visible or direction.Magnitude < 1e-4 then
 		return nil
 	end
 
@@ -429,6 +719,7 @@ function Menu:Destroy()
 	if self.Destroyed then
 		return
 	end
+	self:DisableVR()
 	self.Destroyed = true
 	self.Model:Destroy()
 	table.clear(self._buttons)

@@ -29,7 +29,7 @@ only manages `ReplicatedStorage.Shared` and `StarterPlayerScripts.Client`.
 local Menu = require(game.ReplicatedStorage.Shared.Menu)
 
 local menu = Menu.new({
-    Hand = "Right",          -- attribute only; placement is up to you
+    Hand = "Right",          -- the hand the board follows in VR
     Title = "GTag Menu",
     Parent = workspace,
 })
@@ -59,6 +59,15 @@ Menu.new{
 
     Parent = workspace,            -- default workspace; false keeps it detached
     CFrame = CFrame.identity,      -- initial placement
+
+    -- VR (see below)
+    VR = true,                     -- auto-enable when a headset is present
+    VRHeight = 0.2,                -- studs above the hand
+    Haptics = true,                -- pulse on press
+    Fingertip = true,              -- draw the neon fingertip ball
+    FingertipRadius = 0.05,
+    FingertipForward = 0.06,       -- distance from the opposite hand
+    HideControllers = true,        -- VRService.ControllerModels = Disabled
 }
 
 -- Old positional style still works
@@ -81,10 +90,32 @@ Menu.new("right", plateColor, buttonColor, textColor)
 | `menu:GetElementAtPoint(point, radius?)` | Button or arrow containing a world point |
 | `menu:ActivateAtPoint(point, radius?)` | Same, and presses it |
 | `menu:Raycast(origin, direction, distance?)` | First interactive element along a ray |
-| `menu:Destroy()` | Removes the model and empties the API |
+| `menu:EnableVR()` / `menu:DisableVR()` | Turns the hand tracking on or off (auto on with a headset) |
+| `menu:IsVRActive()` | Whether the board is currently hand-tracked |
+| `menu:SetVisible(bool)` / `menu:IsVisible()` | Shows or hides the whole board |
+| `menu:Destroy()` | Removes the model, fingertip and connections |
 
 `menu.Model` is the generated `Model`; `menu.Plate`, `menu.NamePart` and
 `menu.NameLabel` are exposed for customisation.
+
+## VR
+
+VR handling lives in the library, not in the demo. On a client with a headset
+`Menu.new` calls `Menu:EnableVR()`, which:
+
+- moves the board to `Hand`'s position, 0.2 studs up, and faces the camera;
+- keeps the board **hidden until that hand's grip is held** — `L1` when
+  `Hand = "Left"`, `R1` when `Hand = "Right"` — and hides it again on release;
+- moves a white neon fingertip ball on the opposite hand; touching a button
+  presses it once, with a haptic pulse;
+- sets `VRService.ControllerModels` to `Disabled` so Roblox's hand models are
+  replaced by the menu;
+- runs on `RenderStepped` and disconnects with `menu:Destroy()`.
+
+Outside VR (`VRService.VREnabled` is false, or the server), `EnableVR` does
+nothing and the board stays visible where you put it. Pass `VR = false` to opt
+out entirely. `SetVisible` hides the board's parts, labels and hitboxes while
+keeping each button's page state.
 
 ## Layout (ported values)
 
@@ -105,16 +136,15 @@ Each part gets a `SurfaceGui` on `Front` at 50 px/stud with a `DenkOne`
 
 ## Demo script
 
-`MenuDemo` shows the intended wiring:
+`MenuDemo` only builds the sample menu: `Hand = "Left"`, title `"Questie"`, and
+seven test buttons (six on page 1, one on page 2). VR comes from the library.
 
-- **VR:** the board floats 0.2 studs above the left hand and faces the headset.
-  A white neon ball follows the right fingertip; touching a button presses it,
-  with a haptic pulse. Roblox's default controller models are disabled
-  (`VRService.ControllerModels`).
-- **Studio (no headset):** the board sits 2.5 studs in front of the camera and
-  left click presses buttons via `Menu:Raycast`.
+Without a headset the demo parks the board 2.5 studs in front of the camera;
+left click presses buttons via `camera:ScreenPointToRay` and `Menu:Raycast`.
 
-Eight placeholder buttons are added so the two-page layout is visible.
+The demo loads the library with `loadstring(game:HttpGet(...))` from this
+repo's `main` branch, so `Menu.lua` must be pushed for changes to take effect
+in that runtime. The Rojo mapping below is for Studio work.
 
 ## Differences from the original stub
 
