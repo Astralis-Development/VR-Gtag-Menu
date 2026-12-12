@@ -15,14 +15,14 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local VRService = game:GetService("VRService")
 
-local Menu = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Menu"))
+local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/Astralis-Development/VR-Gtag-Menu/refs/heads/main/src/shared/Menu.lua"))()
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
 
 -- The fingertip marker and the menu replace Roblox's default hand models.
 VRService.ControllerModels = Enum.VRControllerModelMode.Disabled
-
+ 
 local BOARD_HAND = Enum.UserCFrame.LeftHand
 local FINGER_HAND = Enum.UserCFrame.RightHand
 local HAND_HEIGHT = 0.2
@@ -37,9 +37,9 @@ local menu = Menu.new({
 	Parent = workspace,
 })
 
-for _, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!!!" }) do
+for i, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!!!" }) do
 	menu:AddButton(name, function()
-		game.Players.LocalPlayer.Character.Humanoid.Health = 0
+		print(string.format("%s[%d]", name, i))
 	end)
 end
 
