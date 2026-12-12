@@ -12,7 +12,7 @@ for i, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!
 	end)
 end
 
--- Screen support for texting
+-- Screen support for testing
 if not Questie:IsVRActive() then
 	local position = (workspace.CurrentCamera.CFrame * CFrame.new(0, -0.25, -2.5)).Position
 	local head = workspace.CurrentCamera.CFrame.Position
@@ -31,7 +31,7 @@ game:GetService("UserInputService").InputBegan:Connect(function(input)
 	end
 
 	local mouse = game:GetService("Players").LocalPlayer:GetMouse()
-	local ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X, mouse.Y) -- Ignore gui inset, we want raw mouse position
+	local ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X, mouse.Y)
 	local element = Questie:Raycast(ray.Origin, ray.Direction, 30)
 	if element then
 		element:Press()
