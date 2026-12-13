@@ -1,5 +1,4 @@
 local Menu = loadstring(game:HttpGet("https://raw.githubusercontent.com/Astralis-Development/VR-Gtag-Menu/refs/heads/main/src/shared/Menu.lua"))()
-
 local Questie = Menu.new({
 	Hand = "Left",
 	Title = "Questie",
@@ -8,12 +7,22 @@ local Questie = Menu.new({
 	HapticsIntensity = 0,
 })
 
+local UserInputService = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local CPlayer = Questie:AddCategory("Player")
+CPlayer:AddButton("Reset", function()
+	local char = LocalPlayer.Character
+	if char then
+		local hum = char:FindFirstChild("Humanoid")
+		if hum then
+			hum.Health = 0
+		end
+	end
+end)
+
 Questie:CloseButton()
-for i, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!!!" }) do
-	Questie:AddButton(name, function()
-		print(string.format("%s[%d]", name, i))
-	end)
-end
 
 -- Screen support for testing
 if not Questie:IsVRActive() then
@@ -28,12 +37,12 @@ if not Questie:IsVRActive() then
 	Questie:PivotTo(placed)
 end
 
-game:GetService("UserInputService").InputBegan:Connect(function(input)
+UserInputService.InputBegan:Connect(function(input)
 	if Questie:IsVRActive() or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
 		return
 	end
 
-	local mouse = game:GetService("Players").LocalPlayer:GetMouse()
+	local mouse = LocalPlayer:GetMouse()
 	local ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X, mouse.Y)
 	local element = Questie:Raycast(ray.Origin, ray.Direction, 30)
 	if element then
