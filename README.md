@@ -75,6 +75,11 @@ Menu.new{
     FingertipRadius = 0.05,
     FingertipForward = 0.06,       -- distance from the opposite hand
     HideControllers = true,        -- VRService.ControllerModels = Disabled
+
+    -- VR input sampling (see VR input below)
+    TriggerPressThreshold = 0.15,  -- analog trigger counts as down
+    GripPressThreshold = 0.30,     -- analog grip counts as down
+    ThumbstickDeadzone = 0.15,     -- stick values below this read as 0
 }
 
 -- Old positional style still works
@@ -110,6 +115,13 @@ Menu.new("right", plateColor, buttonColor, textColor)
 | `menu:Raycast(origin, direction, distance?)` | First interactive element along a ray |
 | `menu:EnableVR()` / `menu:DisableVR()` | Turns the hand tracking on or off (auto on with a headset) |
 | `menu:IsVRActive()` | Whether the board is currently hand-tracked |
+| `menu:IsButtonDown(name)` | Face button state for `"A"`, `"B"`, `"X"` or `"Y"` |
+| `menu:GetGrip(side)` / `menu:IsGripDown(side)` | Analog grip `0..1` and threshold check (`L1` / `R1`) |
+| `menu:GetTrigger(side)` / `menu:IsTriggerDown(side)` | Analog trigger `0..1` and threshold check (`L2` / `R2`) |
+| `menu:GetJoystick(side)` | `{ X, Y, Down, Magnitude }`; `Down` is the stick click (`L3` / `R3`) |
+| `menu:GetJoystickX(side)` / `menu:GetJoystickY(side)` | Thumbstick axes with the deadzone applied |
+| `menu:IsJoystickDown(side)` / `menu:IsStickClickDown(side)` | Thumbstick click state |
+| `menu:GetVRInput()` | One snapshot of every button, grip, trigger and stick |
 | `menu:SetVisible(bool)` / `menu:IsVisible()` | Shows or hides the whole board |
 | `menu:Destroy()` | Disconnects VR, clears callbacks, runs cleanup, and removes the model and fingertip |
 
@@ -182,6 +194,69 @@ nothing and the board stays visible where you put it. Pass `VR = false` to opt
 out entirely. `SetVisible` hides the board's parts, labels and hitboxes while
 keeping each button's page state.
 
+## VR input
+
+The menu can also be used as a VR input source. Each getter samples the
+`Gamepad1` mirror, so it works with or without a headset:
+
+| Input | Mapping |
+| --- | --- |
+| `A`, `B` | right controller face buttons |
+| `X`, `Y` | left controller face buttons |
+| Grip | `L1` (left) / `R1` (right), analog `0..1` |
+| Trigger | `L2` (left) / `R2` (right), analog `0..1` |
+| Thumbstick | `Thumbstick1` (left) / `Thumbstick2` (right) |
+| Stick click | `L3` (left) / `R3` (right) |
+
+`side` is `"Left"` or `"Right"` and defaults to the menu's `Hand`. Getters
+return `false` / `0` when no controller state is available.
+
+```lua
+if menu:IsButtonDown("A") then
+    print("A pressed")
+end
+
+local grip = menu:GetGrip("Left")          -- 0..1
+if menu:IsGripDown("Left") then            -- >= GripPressThreshold
+    print("left grip", grip)
+end
+
+local trigger = menu:GetTrigger("Right")   -- 0..1
+if menu:IsTriggerDown("Right") then        -- >= TriggerPressThreshold
+    print("right trigger", trigger)
+end
+
+local stick = menu:GetJoystick("Left")     -- { X, Y, Down, Magnitude }
+print(stick.X, stick.Y, menu:IsStickClickDown("Left"))
+
+local input = menu:GetVRInput()
+print(input.A, input.Left.Grip, input.Right.Joystick.X)
+```
+
+`GetVRInput()` reads the gamepad once and returns:
+
+```lua
+{
+    A = false, B = false, X = false, Y = false,
+    Left = {
+        Trigger = 0, TriggerDown = false,
+        Grip = 0, GripDown = false,
+        Primary = false, Secondary = false, -- X/Y on the left hand
+        Joystick = { X = 0, Y = 0, Down = false, Magnitude = 0 },
+    },
+    Right = {
+        Trigger = 0, TriggerDown = false,
+        Grip = 0, GripDown = false,
+        Primary = false, Secondary = false, -- A/B on the right hand
+        Joystick = { X = 0, Y = 0, Down = false, Magnitude = 0 },
+    },
+}
+```
+
+Analog values use the input's `Position.Z`; a pressed input reporting zero
+depth counts as `1`. Trigger, grip and deadzone thresholds are configurable
+through `Menu.new`.
+
 ## Layout (`Scale = 0.5`)
 
 All offsets are relative to the plate center. The board's front face is **-Z**.
@@ -208,13 +283,8 @@ like every other dimension, so they are multiplied by `Scale` too.
 
 ## Demo script
 
-`MenuDemo` only builds the sample menu: `Hand = "Left"`, title `"Questie"`, and
-seven test buttons (six on page 1, one on page 2). VR comes from the library.
-It never calls `AddCategory`, so its buttons are shown directly instead of
-behind a category button.
-
-Without a headset the demo parks the board 2.5 studs in front of the camera;
-left click presses buttons via `camera:ScreenPointToRay` and `Menu:Raycast`.
+`MenuDemo` builds the sample menu: `Hand = "Left"`, title `"Questie"`, and a
+`Player` category containing a `Reset` button. VR comes from the library.
 
 The demo loads the library with `loadstring(game:HttpGet(...))` from this
 repo's `main` branch, so `Menu.lua` must be pushed for changes to take effect

@@ -30,7 +30,9 @@
 	ActivatedColor (or Colors = { Plate, Button, Text, Activated }),
 	Parent, CFrame, and the old positional colors, plus VR / VRHeight /
 	Haptics / HapticsIntensity / Fingertip / HideControllers. Scale
-	defaults to 0.5; pass 1 for the original size.
+	defaults to 0.5; pass 1 for the original size. VR input thresholds:
+	TriggerPressThreshold (0.15), GripPressThreshold (0.30) and
+	ThumbstickDeadzone (0.15).
 
 		menu:AddCategory("Combat")           -- categories are the main page
 		category:AddButton("Respawn", function() end)
@@ -45,6 +47,12 @@
 		menu:ActivateAtPoint(point, radius)
 		menu:Raycast(origin, direction, distance)
 		menu:EnableVR() / menu:DisableVR() / menu:IsVRActive()
+		menu:IsButtonDown("A") / ("B") / ("X") / ("Y")
+		menu:GetGrip(side) / menu:IsGripDown(side)          -- L1 / R1
+		menu:GetTrigger(side) / menu:IsTriggerDown(side)    -- L2 / R2
+		menu:GetJoystick(side) / GetJoystickX / GetJoystickY -- { X, Y, Down }
+		menu:IsJoystickDown(side) / menu:IsStickClickDown(side) -- L3 / R3
+		menu:GetVRInput()                    -- one snapshot of everything
 		menu:SetVisible(bool) / menu:IsVisible()
 		menu:Destroy()
 ]]
@@ -125,6 +133,41 @@ local OPPOSITE_HAND = {
 local GRIP_BUTTON = {
 	Left = Enum.KeyCode.ButtonL1,
 	Right = Enum.KeyCode.ButtonR1,
+}
+
+local TRIGGER_BUTTON = {
+	Left = Enum.KeyCode.ButtonL2,
+	Right = Enum.KeyCode.ButtonR2,
+}
+
+local STICK_CLICK_BUTTON = {
+	Left = Enum.KeyCode.ButtonL3,
+	Right = Enum.KeyCode.ButtonR3,
+}
+
+local THUMBSTICK_BUTTON = {
+	Left = Enum.KeyCode.Thumbstick1,
+	Right = Enum.KeyCode.Thumbstick2,
+}
+
+-- Left controller face buttons are X (primary) and Y (secondary); the right
+-- controller has A (primary) and B (secondary).
+local FACE_BUTTONS = {
+	Left = { Primary = Enum.KeyCode.ButtonX, Secondary = Enum.KeyCode.ButtonY },
+	Right = { Primary = Enum.KeyCode.ButtonA, Secondary = Enum.KeyCode.ButtonB },
+}
+
+local FACE_BUTTON_KEYCODES = {
+	A = Enum.KeyCode.ButtonA,
+	B = Enum.KeyCode.ButtonB,
+	X = Enum.KeyCode.ButtonX,
+	Y = Enum.KeyCode.ButtonY,
+}
+
+local INPUT_DEFAULTS = {
+	TriggerPressThreshold = 0.15,
+	GripPressThreshold = 0.30,
+	ThumbstickDeadzone = 0.15,
 }
 
 -- Which way the board's face points, from the controller it is mounted on:
@@ -239,6 +282,46 @@ local function normalizeHand(value)
 	return hand
 end
 
+local function normalizeSide(value, default)
+	local side = tostring(value or default or DEFAULTS.Hand)
+	side = side:sub(1, 1):upper() .. side:sub(2):lower()
+	if side ~= "Left" and side ~= "Right" then
+		return nil
+	end
+	return side
+end
+
+-- Reads the Gamepad1 mirror Roblox exposes for VR controllers. Returns an
+-- empty table when no controller state is available.
+local function readGamepadState()
+	local ok, state = pcall(function()
+		return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+	end)
+	if not ok or type(state) ~= "table" then
+		return {}
+	end
+	return state
+end
+
+local function inputIsDown(input)
+	return input ~= nil and (input.UserInputState == Enum.UserInputState.Begin
+		or input.UserInputState == Enum.UserInputState.Change)
+end
+
+-- Analog depth of a trigger/grip. Some runtimes report a full press with a
+-- zero Z, so a down input with no depth counts as 1.
+local function inputAnalogValue(input)
+	if not inputIsDown(input) then
+		return 0
+	end
+	local position = input.Position
+	local depth = position and position.Z or 0
+	if depth <= 0 then
+		return 1
+	end
+	return math.clamp(depth, 0, 1)
+end
+
 local function resolveColor(config, key, default)
 	local direct = config[key .. "Color"]
 	if direct ~= nil then
@@ -331,6 +414,23 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.FingertipRadius = config.FingertipRadius or VR_DEFAULTS.FingertipRadius
 	self.FingertipForward = config.FingertipForward or VR_DEFAULTS.FingertipForward
 	self.HideControllers = config.HideControllers ~= false
+
+	-- VR input sampling thresholds for GetGrip / GetTrigger / GetJoystick.
+	self.TriggerPressThreshold = math.clamp(
+		tonumber(config.TriggerPressThreshold) or INPUT_DEFAULTS.TriggerPressThreshold,
+		0,
+		1
+	)
+	self.GripPressThreshold = math.clamp(
+		tonumber(config.GripPressThreshold) or INPUT_DEFAULTS.GripPressThreshold,
+		0,
+		1
+	)
+	self.ThumbstickDeadzone = math.clamp(
+		tonumber(config.ThumbstickDeadzone) or INPUT_DEFAULTS.ThumbstickDeadzone,
+		0,
+		1
+	)
 
 	self.Visible = true
 	self._vrConnection = nil
@@ -652,21 +752,148 @@ function Menu:IsVRActive()
 end
 
 function Menu:_IsGripDown()
-	local ok, state = pcall(function()
-		return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
-	end)
-	if not ok or type(state) ~= "table" then
-		return false
-	end
+	return self:IsGripDown(self.Hand)
+end
 
-	local key = GRIP_BUTTON[self.Hand]
-	for _, input in ipairs(state) do
-		if input.KeyCode == key and (input.UserInputState == Enum.UserInputState.Begin
-			or input.UserInputState == Enum.UserInputState.Change) then
-			return true
+-- VR input --------------------------------------------------------------------
+-- State getters that read the Gamepad1 mirror, the same mapping Roblox uses
+-- for VR controllers:
+--
+--   A / B          right controller face buttons
+--   X / Y          left controller face buttons
+--   Grip L1 / R1   left / right grip, analog
+--   Trigger L2/R2  left / right trigger, analog
+--   Stick L3 / R3  left / right thumbstick click
+--   Thumbstick1/2  left / right thumbstick
+--
+-- `side` is "Left" or "Right" and defaults to the menu's Hand. Values are
+-- available whether or not VR is currently enabled.
+
+function Menu:_InputSide(side)
+	if side == nil then
+		return self.Hand
+	end
+	local normalized = normalizeSide(side, self.Hand)
+	if not normalized then
+		error('Menu: side must be "Left" or "Right", got ' .. tostring(side), 3)
+	end
+	return normalized
+end
+
+function Menu:_ReadGamepad()
+	local byKeyCode = {}
+	for _, input in ipairs(readGamepadState()) do
+		if input.KeyCode ~= nil then
+			byKeyCode[input.KeyCode] = input
 		end
 	end
-	return false
+	return byKeyCode
+end
+
+function Menu:_ReadJoystick(gamepad, side)
+	local input = gamepad[THUMBSTICK_BUTTON[side]]
+	local x, y = 0, 0
+	if inputIsDown(input) and input.Position then
+		x = math.clamp(input.Position.X, -1, 1)
+		y = math.clamp(input.Position.Y, -1, 1)
+	end
+	local magnitude = math.sqrt(x * x + y * y)
+	if magnitude < self.ThumbstickDeadzone then
+		x, y, magnitude = 0, 0, 0
+	end
+	return {
+		X = x,
+		Y = y,
+		Down = inputIsDown(gamepad[STICK_CLICK_BUTTON[side]]),
+		Magnitude = magnitude,
+	}
+end
+
+-- Face buttons: name is "A", "B", "X" or "Y" (case-insensitive, and an
+-- optional "Button" prefix is accepted).
+function Menu:IsButtonDown(name)
+	local text = tostring(name or ""):upper()
+	if text:sub(1, 6) == "BUTTON" then
+		text = text:sub(7)
+	end
+	local keyCode = FACE_BUTTON_KEYCODES[text]
+	if not keyCode then
+		error('Menu:IsButtonDown expects "A", "B", "X" or "Y", got ' .. tostring(name), 2)
+	end
+	return inputIsDown(self:_ReadGamepad()[keyCode])
+end
+
+function Menu:GetTrigger(side)
+	local normalized = self:_InputSide(side)
+	return inputAnalogValue(self:_ReadGamepad()[TRIGGER_BUTTON[normalized]])
+end
+
+function Menu:IsTriggerDown(side)
+	return self:GetTrigger(side) >= self.TriggerPressThreshold
+end
+
+function Menu:GetGrip(side)
+	local normalized = self:_InputSide(side)
+	return inputAnalogValue(self:_ReadGamepad()[GRIP_BUTTON[normalized]])
+end
+
+function Menu:IsGripDown(side)
+	return self:GetGrip(side) >= self.GripPressThreshold
+end
+
+function Menu:GetJoystick(side)
+	local normalized = self:_InputSide(side)
+	return self:_ReadJoystick(self:_ReadGamepad(), normalized)
+end
+
+function Menu:GetJoystickX(side)
+	return self:GetJoystick(side).X
+end
+
+function Menu:GetJoystickY(side)
+	return self:GetJoystick(side).Y
+end
+
+-- The thumbstick click (L3 / R3), matching the `Down` field of GetJoystick.
+function Menu:IsJoystickDown(side)
+	return self:GetJoystick(side).Down
+end
+
+function Menu:IsStickClickDown(side)
+	return self:IsJoystickDown(side)
+end
+
+-- One read of every VR input, useful when several getters are needed in the
+-- same frame:
+--
+--   { A, B, X, Y,
+--     Left = { Trigger, TriggerDown, Grip, GripDown, Primary, Secondary, Joystick },
+--     Right = { ... } }
+function Menu:GetVRInput()
+	local gamepad = self:_ReadGamepad()
+
+	local function sideState(side)
+		local trigger = inputAnalogValue(gamepad[TRIGGER_BUTTON[side]])
+		local grip = inputAnalogValue(gamepad[GRIP_BUTTON[side]])
+		return {
+			Trigger = trigger,
+			TriggerDown = trigger >= self.TriggerPressThreshold,
+			Grip = grip,
+			GripDown = grip >= self.GripPressThreshold,
+			Primary = inputIsDown(gamepad[FACE_BUTTONS[side].Primary]),
+			Secondary = inputIsDown(gamepad[FACE_BUTTONS[side].Secondary]),
+			Joystick = self:_ReadJoystick(gamepad, side),
+		}
+	end
+
+	return {
+		A = inputIsDown(gamepad[FACE_BUTTON_KEYCODES.A]),
+		B = inputIsDown(gamepad[FACE_BUTTON_KEYCODES.B]),
+		X = inputIsDown(gamepad[FACE_BUTTON_KEYCODES.X]),
+		Y = inputIsDown(gamepad[FACE_BUTTON_KEYCODES.Y]),
+		Left = sideState("Left"),
+		Right = sideState("Right"),
+	}
 end
 
 function Menu:_GetFingertip()
