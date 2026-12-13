@@ -16,10 +16,11 @@
 	Everything is created at runtime, so a menu can be spawned, skinned, paged
 	and destroyed.
 
-	VR is built in: when a headset is present the board follows the hand it is
-	on, stays hidden until that hand's grip (L1 / R1) is held, and presses
-	buttons with the opposite hand's fingertip. Roblox's controller models are
-	hidden, and presses pulse the haptics.
+	VR is built in: when a headset is present the board rides on the hand it
+	is on, its face on that controller's inward side, stays hidden until the
+	hand's grip (L1 / R1) is held, and presses buttons with the opposite
+	hand's fingertip. Roblox's controller models are hidden, and presses
+	pulse the haptics.
 
 		Menu.new(hand, plateColor, buttonColor, textColor)   -- old call style
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
@@ -109,10 +110,21 @@ local GRIP_BUTTON = {
 	Right = Enum.KeyCode.ButtonR1,
 }
 
+-- Which way the board's face points, from the controller it is mounted on:
+-- the inward side (right face of the left hand, left face of the right hand).
+local HAND_SIDE = {
+	Left = 1,
+	Right = -1,
+}
+
 -- True once any menu has switched Roblox's hand models off.
 local controllersHidden = false
 
 -- Helpers --------------------------------------------------------------------
+
+-- Text canvases are rendered at this many pixels on their longest edge so the
+-- labels stay sharp at any `Scale`.
+local TEXT_CANVAS_EDGE = 1024
 
 local function newPart(name, size, color, parent)
 	local part = Instance.new("Part")
@@ -139,8 +151,15 @@ local function attachText(part, text, textColor)
 	local surface = Instance.new("SurfaceGui")
 	surface.Name = "SurfaceGui"
 	surface.Face = Enum.NormalId.Front
-	surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	surface.PixelsPerStud = 50
+	surface.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+	-- A fixed canvas keeps text sharp no matter how small Scale is.
+	local width = math.max(part.Size.X, 1e-3)
+	local height = math.max(part.Size.Y, 1e-3)
+	local pixelScale = TEXT_CANVAS_EDGE / math.max(width, height)
+	surface.CanvasSize = Vector2.new(
+		math.max(1, math.round(width * pixelScale)),
+		math.max(1, math.round(height * pixelScale))
+	)
 	surface.ClipsDescendants = true
 	surface.LightInfluence = 1
 	surface.Brightness = 1
@@ -218,13 +237,6 @@ local function getUserCFrame(kind)
 	end
 	offset = offset.Rotation + offset.Position * camera.HeadScale
 	return camera.CFrame * offset
-end
-
-local function facePoint(from, target)
-	if (target - from).Magnitude < 0.1 then
-		return CFrame.new(from)
-	end
-	return CFrame.lookAt(from, target, Vector3.yAxis)
 end
 
 -- Menu -----------------------------------------------------------------------
@@ -427,9 +439,10 @@ function Menu:IsVisible()
 end
 
 -- VR --------------------------------------------------------------------------
--- When a headset is present the board rides on `Hand`, faces the camera, and
--- only shows while that hand's grip button is held. The opposite hand's
--- fingertip presses buttons. Everything runs off RenderStepped, client only.
+-- When a headset is present the board rides on `Hand`, mounted on that
+-- controller's inward side, and only shows while that hand's grip button is
+-- held. The opposite hand's fingertip presses buttons. Everything runs off
+-- RenderStepped, client only.
 
 function Menu:EnableVR()
 	if self.Destroyed or self._vrConnection then
@@ -556,11 +569,6 @@ function Menu:_UpdateVR()
 		return
 	end
 
-	local camera = Workspace.CurrentCamera
-	if not camera then
-		return
-	end
-
 	local handCFrame = getUserCFrame(USER_CFRAME[self.Hand])
 	if not handCFrame then
 		self:SetVisible(false)
@@ -568,8 +576,12 @@ function Menu:_UpdateVR()
 		return
 	end
 
-	local position = handCFrame.Position + Vector3.yAxis * self.VRHeight
-	self:PivotTo(facePoint(position, camera.CFrame.Position))
+	-- Mount the board on the controller's inward face: the right side of the
+	-- left hand, the left side of the right hand. It turns with the controller
+	-- instead of facing the headset.
+	local center = handCFrame * CFrame.new(0, self.VRHeight, 0)
+	local side = center.RightVector * HAND_SIDE[self.Hand]
+	self:PivotTo(CFrame.lookAt(center.Position, center.Position + side, center.UpVector))
 	self:SetVisible(self:_IsGripDown())
 
 	local fingerCFrame = getUserCFrame(USER_CFRAME[OPPOSITE_HAND[self.Hand]])

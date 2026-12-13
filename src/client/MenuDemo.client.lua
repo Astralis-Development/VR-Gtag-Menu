@@ -4,7 +4,7 @@ local Questie = Menu.new({
 	Hand = "Left",
 	Title = "Questie",
 	Parent = workspace,
-	Scale = 0.5,
+	Scale = 0.3,
 })
 
 for i, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!!!" }) do

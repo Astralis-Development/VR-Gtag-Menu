@@ -104,7 +104,10 @@ Menu.new("right", plateColor, buttonColor, textColor)
 VR handling lives in the library, not in the demo. On a client with a headset
 `Menu.new` calls `Menu:EnableVR()`, which:
 
-- moves the board to `Hand`'s position, 0.2 studs up, and faces the camera;
+- moves the board to `Hand`'s position (0.2 studs up in controller space) and
+  mounts it on the controller's inward side — the right side of the left hand,
+  the left side of the right hand — so it turns with the controller instead of
+  facing the camera;
 - keeps the board **hidden until that hand's grip is held** — `L1` when
   `Hand = "Left"`, `R1` when `Hand = "Right"` — and hides it again on release;
 - moves a white neon fingertip ball on the opposite hand; touching a button
@@ -133,11 +136,13 @@ original `Workspace.Menu` dimensions (2 × 3.1 plate, 1.8 × 0.4 buttons).
 | `PreviousPage` | 0.9 × 0.2 × 0.05 | `-1, -0.375, -0.05` | `99, 95, 98` |
 | `NextPage` | 0.9 × 0.2 × 0.05 | `-1, -0.625, -0.05` | `99, 95, 98` |
 
-Each part gets a `SurfaceGui` on `Front` at 50 px/stud with a `DenkOne`
-`TextLabel` (`TextScaled`). Six buttons at the default `ButtonOffset` and
-`ButtonSpacing` exactly fill the plate at any `Scale`; larger values can
-overflow. `ButtonSpacing` and `ButtonOffset` are base values like every other
-dimension, so they are multiplied by `Scale` too.
+Each part gets a `SurfaceGui` on `Front` with a `DenkOne` `TextLabel`
+(`TextScaled`). The canvas uses `FixedSize` sizing with a 1024-pixel long edge
+(aspect matched to the part), so the title and button labels stay sharp at any
+`Scale` instead of shrinking with the board. Six buttons at the default
+`ButtonOffset` and `ButtonSpacing` exactly fill the plate at any `Scale`;
+larger values can overflow. `ButtonSpacing` and `ButtonOffset` are base values
+like every other dimension, so they are multiplied by `Scale` too.
 
 ## Demo script
 
