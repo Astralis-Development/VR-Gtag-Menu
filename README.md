@@ -58,7 +58,7 @@ Menu.new{
     ButtonSpacing = 0.47,          -- base gap between button centers; × Scale
     ButtonOffset = 0.1,            -- base gap below the header; × Scale
 
-    PlateColor = Color3.fromRGB(13, 15, 19),
+    PlateColor = Color3.fromRGB(13, 15, 19), -- the *Color suffix is optional
     PanelColor = Color3.fromRGB(22, 25, 32),
     HeaderColor = Color3.fromRGB(27, 31, 40),
     ButtonColor = Color3.fromRGB(35, 41, 54),
@@ -70,6 +70,9 @@ Menu.new{
     ActivatedTextColor = Color3.fromRGB(26, 24, 20),
     CloseColor = Color3.fromRGB(194, 75, 75), -- header X
     -- or Colors = { Plate = ..., Button = ..., Text = ..., Accent = ... }
+
+    -- Any color can be a function that returns a Color3, called once at build:
+    -- Accent = function() return currentTheme.Accent end,
 
     Parent = workspace,            -- default workspace; false keeps it detached
     CFrame = CFrame.identity,      -- initial placement
@@ -93,6 +96,12 @@ Menu.new{
 -- Old positional style still works
 Menu.new("right", plateColor, buttonColor, textColor)
 ```
+
+Any color entry accepts a `Color3` or a function that returns one. The function
+is called once with no arguments while the menu is built, so it can read theme
+or outside state at that moment (changing that state later does not recolor an
+existing menu). If the function errors or returns something other than a
+`Color3`, the default for that slot is used.
 
 ### Methods
 

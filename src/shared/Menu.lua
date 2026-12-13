@@ -28,14 +28,15 @@
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
 
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
-	ButtonOffset, Scale, PlateColor / PanelColor / HeaderColor /
-	ButtonColor / TextColor / MutedColor / DividerColor / AccentColor /
-	ActivatedColor / ActivatedTextColor / CloseColor (or a Colors table
-	with the same keys), Parent, CFrame, and the old positional colors,
-	plus VR / VRHeight / Haptics / HapticsIntensity / Fingertip /
-	HideControllers. Scale defaults to 0.5; pass 1 for the full base size.
-	VR input thresholds: TriggerPressThreshold (0.15),
-	GripPressThreshold (0.30) and ThumbstickDeadzone (0.15).
+	ButtonOffset, Scale, Parent, CFrame, the old positional colors, and
+	color keys as Plate / Panel / Header / Button / Text / Muted / Divider /
+	Accent / Activated / ActivatedText / Close (the *Color suffixes also
+	work). A color may be a Color3 or a function returning one, called once
+	when the menu is built. It also accepts VR / VRHeight / Haptics /
+	HapticsIntensity / Fingertip / HideControllers. Scale defaults to 0.5;
+	pass 1 for the full base size. VR input thresholds:
+	TriggerPressThreshold (0.15), GripPressThreshold (0.30) and
+	ThumbstickDeadzone (0.15).
 
 	The header always carries a red X close button; the footer always
 	shows < / > page arrows, greyed out when that direction is unavailable.
@@ -386,14 +387,33 @@ local function inputAnalogValue(input)
 	return math.clamp(depth, 0, 1)
 end
 
+-- Resolves a color from `config`: `AccentColor` or the shorter `Accent` key,
+-- falling back to `Colors.Accent`. A function value is called once with no
+-- arguments, so a menu can be themed from outside state; it must return a
+-- Color3, otherwise the default is used.
 local function resolveColor(config, key, default)
-	local direct = config[key .. "Color"]
-	if direct ~= nil then
-		return direct
+	local value = config[key .. "Color"]
+	if value == nil then
+		value = config[key]
 	end
-	local colors = config.Colors
-	if typeof(colors) == "table" and colors[key] ~= nil then
-		return colors[key]
+	if value == nil then
+		local colors = config.Colors
+		if typeof(colors) == "table" then
+			value = colors[key]
+		end
+	end
+	if typeof(value) == "function" then
+		local ok, result = pcall(value)
+		if ok then
+			value = result
+		else
+			warn("[Menu] " .. key .. " color function failed: " .. tostring(result))
+			value = nil
+		end
+	end
+	local kind = typeof(value)
+	if kind == "Color3" then
+		return value
 	end
 	return default
 end
