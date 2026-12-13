@@ -5,9 +5,11 @@ local Questie = Lib.new({
     Parent = workspace,
     Scale = 0.3,
     HapticsIntensity = 0,
+    AccentColor = function()
+        return Color3.fromHSV(tick() * 35, 1, 1)
+    end
 })
 
-local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
