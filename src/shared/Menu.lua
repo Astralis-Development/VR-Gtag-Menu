@@ -10,6 +10,9 @@
 		Buttons       1.8 x 0.4 x 0.1, six per page, 0.1 in front of the plate
 		Next/Previous 1.8 x 0.4 x 0.1 page arrows, 1 stud left of the board
 
+	Those are the base dimensions; every board multiplies them by `Scale`
+	(default 0.5, so the default menu is half these numbers).
+
 	Everything is created at runtime, so a menu can be spawned, skinned, paged
 	and destroyed.
 
@@ -22,10 +25,10 @@
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
 
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
-	ButtonOffset, PlateColor / ButtonColor / TextColor (or
+	ButtonOffset, Scale, PlateColor / ButtonColor / TextColor (or
 	Colors = { Plate, Button, Text }), Parent, CFrame, and the old
 	positional colors, plus VR / VRHeight / Haptics / Fingertip /
-	HideControllers.
+	HideControllers. Scale defaults to 0.5; pass 1 for the original size.
 
 		menu:AddButton("Respawn", function(button) end)
 		menu:NextPage() / menu:PrevPage() / menu:SetPage(n)
@@ -79,6 +82,7 @@ local DEFAULT_COLORS = {
 local DEFAULTS = {
 	Hand = "Right",
 	Title = "Menu",
+	Scale = 0.5,
 	MaxButtons = 6,
 	ButtonSpacing = 0.5,
 	ButtonOffset = 0.1,
@@ -243,11 +247,25 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.Hand = normalizeHand(config.Hand)
 	self.Title = tostring(config.Title or DEFAULTS.Title)
 	self.MaxButtons = math.max(1, math.floor(config.MaxButtons or DEFAULTS.MaxButtons))
-	self.ButtonSpacing = config.ButtonSpacing or DEFAULTS.ButtonSpacing
-	self.ButtonOffset = config.ButtonOffset or DEFAULTS.ButtonOffset
 	self.PlateColor = resolveColor(config, "Plate", DEFAULT_COLORS.Plate)
 	self.ButtonColor = resolveColor(config, "Button", DEFAULT_COLORS.Button)
 	self.TextColor = resolveColor(config, "Text", DEFAULT_COLORS.Text)
+
+	self.Scale = math.max(0.05, config.Scale or DEFAULTS.Scale)
+	local scale = self.Scale
+	self.ButtonSpacing = (config.ButtonSpacing or DEFAULTS.ButtonSpacing) * scale
+	self.ButtonOffset = (config.ButtonOffset or DEFAULTS.ButtonOffset) * scale
+
+	self._plateSize = PLATE_SIZE * scale
+	self._nameSize = NAME_SIZE * scale
+	self._cornerSize = CORNER_SIZE * scale
+	self._buttonSize = BUTTON_SIZE * scale
+	self._nameY = NAME_Y * scale
+	self._cornerX = CORNER_X * scale
+	self._buttonDepth = BUTTON_DEPTH * scale
+	self._pageButtonX = PAGE_BUTTON_X * scale
+	self._pagePreviousY = PAGE_PREVIOUS_Y * scale
+	self._pageNextY = PAGE_NEXT_Y * scale
 
 	self.VR = config.VR ~= false
 	self.VRHeight = config.VRHeight or VR_DEFAULTS.HandHeight
@@ -275,21 +293,21 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.Model.Name = "VR_Menu_" .. self.Hand
 	self.Model:SetAttribute("Hand", self.Hand)
 
-	self.Plate = newPart("MenuBase", PLATE_SIZE, self.PlateColor, self.Model)
+	self.Plate = newPart("MenuBase", self._plateSize, self.PlateColor, self.Model)
 	self:_Place(self.Plate, CFrame.new())
 
-	self.NamePart = newPart("NamePart", NAME_SIZE, self.PlateColor, self.Model)
-	self:_Place(self.NamePart, CFrame.new(0, NAME_Y, 0))
+	self.NamePart = newPart("NamePart", self._nameSize, self.PlateColor, self.Model)
+	self:_Place(self.NamePart, CFrame.new(0, self._nameY, 0))
 	self.NameLabel = attachText(self.NamePart, self.Title, self.TextColor)
 
-	local roundingRight = newPart("RoundingRight", CORNER_SIZE, self.PlateColor, self.Model)
+	local roundingRight = newPart("RoundingRight", self._cornerSize, self.PlateColor, self.Model)
 	roundingRight.Shape = Enum.PartType.Wedge
-	self:_Place(roundingRight, CFrame.new(CORNER_X, NAME_Y, 0) * CFrame.Angles(0, -HALF_TURN, 0))
+	self:_Place(roundingRight, CFrame.new(self._cornerX, self._nameY, 0) * CFrame.Angles(0, -HALF_TURN, 0))
 	self.RoundingRight = roundingRight
 
-	local roundingLeft = newPart("RoundingLeft", CORNER_SIZE, self.PlateColor, self.Model)
+	local roundingLeft = newPart("RoundingLeft", self._cornerSize, self.PlateColor, self.Model)
 	roundingLeft.Shape = Enum.PartType.Wedge
-	self:_Place(roundingLeft, CFrame.new(-CORNER_X, NAME_Y, 0) * CFrame.Angles(0, HALF_TURN, 0))
+	self:_Place(roundingLeft, CFrame.new(-self._cornerX, self._nameY, 0) * CFrame.Angles(0, HALF_TURN, 0))
 	self.RoundingLeft = roundingLeft
 
 	self.PreviousElement = self:_AddElement(
@@ -298,7 +316,7 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 		function()
 			self:PrevPage()
 		end,
-		CFrame.new(PAGE_BUTTON_X, PAGE_PREVIOUS_Y, BUTTON_DEPTH)
+		CFrame.new(self._pageButtonX, self._pagePreviousY, self._buttonDepth)
 	)
 	self.PreviousElement.IsPageArrow = true
 
@@ -308,7 +326,7 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 		function()
 			self:NextPage()
 		end,
-		CFrame.new(PAGE_BUTTON_X, PAGE_NEXT_Y, BUTTON_DEPTH)
+		CFrame.new(self._pageButtonX, self._pageNextY, self._buttonDepth)
 	)
 	self.NextElement.IsPageArrow = true
 
@@ -337,7 +355,7 @@ function Menu:_Place(part, offset)
 end
 
 function Menu:_SlotY(slot)
-	return PLATE_HALF_HEIGHT - self.ButtonOffset - BUTTON_SIZE.Y * 0.5 - (slot - 1) * self.ButtonSpacing
+	return self._plateSize.Y * 0.5 - self.ButtonOffset - self._buttonSize.Y * 0.5 - (slot - 1) * self.ButtonSpacing
 end
 
 function Menu:_AddElement(name, text, callback, offset)
@@ -351,7 +369,7 @@ function Menu:_AddElement(name, text, callback, offset)
 	element.IsPageArrow = false
 	element._shown = true
 
-	element.Part = newPart(name, BUTTON_SIZE, self.ButtonColor, self.Model)
+	element.Part = newPart(name, self._buttonSize, self.ButtonColor, self.Model)
 	element.Label = attachText(element.Part, text, self.TextColor)
 	element.SurfaceGui = element.Label.Parent
 
@@ -369,7 +387,7 @@ function Menu:_Reflow()
 	for index, button in ipairs(self._buttons) do
 		button.Page = math.ceil(index / self.MaxButtons)
 		button.Slot = ((index - 1) % self.MaxButtons) + 1
-		self:_Place(button.Part, CFrame.new(0, self:_SlotY(button.Slot), BUTTON_DEPTH))
+		self:_Place(button.Part, CFrame.new(0, self:_SlotY(button.Slot), self._buttonDepth))
 		button:_SetShown(self.Visible and button.Page == self.Page and button.Enabled)
 	end
 

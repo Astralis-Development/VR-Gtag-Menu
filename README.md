@@ -49,8 +49,9 @@ Menu.new{
     Hand = "Left" | "Right",       -- default "Right"
     Title = "Menu",                -- default "Menu"
     MaxButtons = 6,                -- buttons per page, default 6
-    ButtonSpacing = 0.5,           -- studs between button centers, default 0.5
-    ButtonOffset = 0.1,            -- gap from the plate's top edge, default 0.1
+    Scale = 0.5,                   -- whole board scale, default 0.5 (half size)
+    ButtonSpacing = 0.5,           -- base gap between button centers; × Scale
+    ButtonOffset = 0.1,            -- base gap from the plate's top edge; × Scale
 
     PlateColor = Color3.fromRGB(91, 93, 105),
     ButtonColor = Color3.fromRGB(99, 95, 98),
@@ -117,22 +118,26 @@ nothing and the board stays visible where you put it. Pass `VR = false` to opt
 out entirely. `SetVisible` hides the board's parts, labels and hitboxes while
 keeping each button's page state.
 
-## Layout (ported values)
+## Layout (`Scale = 0.5`)
 
 All offsets are relative to the plate center. The board's front face is **-Z**.
+The values below are the default half-size board; `Scale = 1` restores the
+original `Workspace.Menu` dimensions (2 × 3.1 plate, 1.8 × 0.4 buttons).
 
 | Piece | Size | Offset | Color |
 | --- | --- | --- | --- |
-| `MenuBase` | 2 × 3.1 × 0.1 | `0, 0, 0` | `91, 93, 105` |
-| `NamePart` | 1.4 × 0.3 × 0.1 | `0, 1.7, 0` | `91, 93, 105` |
-| `RoundingRight` / `RoundingLeft` | 0.1 × 0.3 × 0.3 wedge | `±0.85, 1.7, 0`, rotated ±90° about Y | `91, 93, 105` |
-| Buttons | 1.8 × 0.4 × 0.1 | first `0, 1.25, -0.1`, step `-0.5` on Y | `99, 95, 98` |
-| `PreviousPage` | 1.8 × 0.4 × 0.1 | `-2, -0.75, -0.1` | `99, 95, 98` |
-| `NextPage` | 1.8 × 0.4 × 0.1 | `-2, -1.25, -0.1` | `99, 95, 98` |
+| `MenuBase` | 1 × 1.55 × 0.05 | `0, 0, 0` | `91, 93, 105` |
+| `NamePart` | 0.7 × 0.15 × 0.05 | `0, 0.85, 0` | `91, 93, 105` |
+| `RoundingRight` / `RoundingLeft` | 0.05 × 0.15 × 0.15 wedge | `±0.425, 0.85, 0`, rotated ±90° about Y | `91, 93, 105` |
+| Buttons | 0.9 × 0.2 × 0.05 | first `0, 0.625, -0.05`, step `-0.25` on Y | `99, 95, 98` |
+| `PreviousPage` | 0.9 × 0.2 × 0.05 | `-1, -0.375, -0.05` | `99, 95, 98` |
+| `NextPage` | 0.9 × 0.2 × 0.05 | `-1, -0.625, -0.05` | `99, 95, 98` |
 
 Each part gets a `SurfaceGui` on `Front` at 50 px/stud with a `DenkOne`
-`TextLabel` (`TextScaled`). Six buttons at `ButtonOffset = 0.1` and
-`ButtonSpacing = 0.5` exactly fill the plate; larger values can overflow.
+`TextLabel` (`TextScaled`). Six buttons at the default `ButtonOffset` and
+`ButtonSpacing` exactly fill the plate at any `Scale`; larger values can
+overflow. `ButtonSpacing` and `ButtonOffset` are base values like every other
+dimension, so they are multiplied by `Scale` too.
 
 ## Demo script
 
@@ -159,6 +164,7 @@ in that runtime. The Rojo mapping below is for Studio work.
   applied to every generated button.
 - Button creation, paging and press callbacks are implemented.
 
-Verified in Studio against the reference model: part positions, sizes and
-colours match, and paging, hit-testing, raycasts, enabling and removal all
-behave.
+The base geometry was verified in Studio against the reference model: part
+positions, sizes and colours match, and paging, hit-testing, raycasts, enabling
+and removal all behave. `Scale` multiplies every part size and offset, so
+`Scale = 1` reproduces the reference exactly and the default `0.5` halves it.
