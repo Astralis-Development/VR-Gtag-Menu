@@ -65,6 +65,7 @@ Menu.new{
     VR = true,                     -- auto-enable when a headset is present
     VRHeight = 0.2,                -- studs above the hand
     Haptics = true,                -- pulse on press
+    HapticsIntensity = 0.6,        -- pulse strength, 0..1
     Fingertip = true,              -- draw the neon fingertip ball
     FingertipRadius = 0.05,
     FingertipForward = 0.06,       -- distance from the opposite hand
@@ -84,6 +85,8 @@ Menu.new("right", plateColor, buttonColor, textColor)
 | `button:SetText(text)` | Updates the label and part name |
 | `button:SetEnabled(bool)` | Shows or hides it from its page |
 | `menu:RemoveButton(button)` / `menu:ClearButtons()` | Removes buttons and reflows |
+| `menu:CloseButton(text?)` | Adds a button (default `"Close"`) that calls `menu:Destroy()` |
+| `menu:AddCleanup(...)` | Registers objects to dispose in `menu:Destroy()` — connections are disconnected, instances destroyed, functions called, threads cancelled |
 | `menu:NextPage()` / `menu:PrevPage()` / `menu:SetPage(n)` | Paging, returns whether the page changed |
 | `menu:GetPage()` / `menu:GetPageCount()` | Current page state |
 | `menu:SetTitle(text)` | Updates the title bar |
@@ -94,10 +97,28 @@ Menu.new("right", plateColor, buttonColor, textColor)
 | `menu:EnableVR()` / `menu:DisableVR()` | Turns the hand tracking on or off (auto on with a headset) |
 | `menu:IsVRActive()` | Whether the board is currently hand-tracked |
 | `menu:SetVisible(bool)` / `menu:IsVisible()` | Shows or hides the whole board |
-| `menu:Destroy()` | Removes the model, fingertip and connections |
+| `menu:Destroy()` | Disconnects VR, clears callbacks, runs cleanup, and removes the model and fingertip |
 
 `menu.Model` is the generated `Model`; `menu.Plate`, `menu.NamePart` and
 `menu.NameLabel` are exposed for customisation.
+
+### Closing and cleanup
+
+`menu:CloseButton()` appends a normal button (page-aware, like `AddButton`)
+that calls `menu:Destroy()` when pressed. `menu:AddCleanup(...)` accepts any mix
+of `RBXScriptConnection`s, `Instance`s, functions and threads, and `Destroy`
+disconnects, destroys, calls or cancels each of them after clearing every
+button callback.
+
+```lua
+local connection = someEvent:Connect(handler)
+local gui = Instance.new("ScreenGui")
+
+menu:AddCleanup(connection, gui, function()
+    print("menu closed")
+end)
+menu:CloseButton()
+```
 
 ## VR
 
@@ -111,7 +132,7 @@ VR handling lives in the library, not in the demo. On a client with a headset
 - keeps the board **hidden until that hand's grip is held** — `L1` when
   `Hand = "Left"`, `R1` when `Hand = "Right"` — and hides it again on release;
 - moves a white neon fingertip ball on the opposite hand; touching a button
-  presses it once, with a haptic pulse;
+  presses it once, with a haptic pulse scaled by `HapticsIntensity` (0–1);
 - sets `VRService.ControllerModels` to `Disabled` so Roblox's hand models are
   replaced by the menu;
 - runs on `RenderStepped` and disconnects with `menu:Destroy()`.

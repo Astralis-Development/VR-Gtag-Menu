@@ -5,8 +5,10 @@ local Questie = Menu.new({
 	Title = "Questie",
 	Parent = workspace,
 	Scale = 0.3,
+	HapticsIntensity = 0,
 })
 
+Questie:CloseButton()
 for i, name in ipairs({ "Test", "Test", "Test", "Test", "Test", "Test", "Page 2!!!" }) do
 	Questie:AddButton(name, function()
 		print(string.format("%s[%d]", name, i))

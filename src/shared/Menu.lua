@@ -28,10 +28,13 @@
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
 	ButtonOffset, Scale, PlateColor / ButtonColor / TextColor (or
 	Colors = { Plate, Button, Text }), Parent, CFrame, and the old
-	positional colors, plus VR / VRHeight / Haptics / Fingertip /
-	HideControllers. Scale defaults to 0.5; pass 1 for the original size.
+	positional colors, plus VR / VRHeight / Haptics / HapticsIntensity /
+	Fingertip / HideControllers. Scale defaults to 0.5; pass 1 for the
+	original size.
 
 		menu:AddButton("Respawn", function(button) end)
+		menu:CloseButton("Close")            -- adds a button that destroys the menu
+		menu:AddCleanup(connection, instance) -- extra things to dispose on destroy
 		menu:NextPage() / menu:PrevPage() / menu:SetPage(n)
 		menu:PivotTo(cframe)                 -- move the whole board
 		menu:GetElementAtPoint(point, radius)
@@ -91,6 +94,7 @@ local DEFAULTS = {
 
 local VR_DEFAULTS = {
 	HandHeight = 0.2,
+	HapticsIntensity = 0.6,
 	FingertipRadius = 0.05,
 	FingertipForward = 0.06,
 }
@@ -192,6 +196,27 @@ local function partContainsPoint(part, point, radius)
 		and math.abs(localPoint.Z) <= half.Z + radius
 end
 
+-- Disposes one object registered through Menu:AddCleanup.
+local function disposeCleanup(object)
+	local kind = typeof(object)
+	if kind == "RBXScriptConnection" then
+		if object.Connected then
+			object:Disconnect()
+		end
+	elseif kind == "Instance" then
+		object:Destroy()
+	elseif type(object) == "function" then
+		local ok, err = pcall(object)
+		if not ok then
+			warn("[Menu] cleanup callback failed: " .. tostring(err))
+		end
+	elseif type(object) == "thread" then
+		pcall(task.cancel, object)
+	elseif object ~= nil then
+		warn("[Menu] AddCleanup cannot dispose " .. kind)
+	end
+end
+
 local function normalizeHand(value)
 	local hand = tostring(value or DEFAULTS.Hand)
 	hand = hand:sub(1, 1):upper() .. hand:sub(2):lower()
@@ -282,6 +307,11 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.VR = config.VR ~= false
 	self.VRHeight = config.VRHeight or VR_DEFAULTS.HandHeight
 	self.Haptics = config.Haptics ~= false
+	self.HapticsIntensity = math.clamp(
+		tonumber(config.HapticsIntensity) or VR_DEFAULTS.HapticsIntensity,
+		0,
+		1
+	)
 	self.Fingertip = config.Fingertip ~= false
 	self.FingertipRadius = config.FingertipRadius or VR_DEFAULTS.FingertipRadius
 	self.FingertipForward = config.FingertipForward or VR_DEFAULTS.FingertipForward
@@ -300,6 +330,7 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self._buttons = {}
 	self._offsets = {}
 	self._elementByPart = {}
+	self._cleanup = {}
 
 	self.Model = Instance.new("Model")
 	self.Model.Name = "VR_Menu_" .. self.Hand
@@ -550,12 +581,13 @@ function Menu:_SetFingertipVisible(visible)
 end
 
 function Menu:_Pulse(strength)
-	if not self.Haptics then
+	local intensity = math.clamp(strength or self.HapticsIntensity or VR_DEFAULTS.HapticsIntensity, 0, 1)
+	if not self.Haptics or intensity <= 0 then
 		return
 	end
 	local motor = Enum.VibrationMotor.Small
 	pcall(function()
-		HapticService:SetMotor(Enum.UserInputType.Gamepad1, motor, strength or 0.6)
+		HapticService:SetMotor(Enum.UserInputType.Gamepad1, motor, intensity)
 	end)
 	task.delay(0.08, function()
 		pcall(function()
@@ -662,6 +694,23 @@ function Menu:ClearButtons()
 	self:_Reflow()
 end
 
+function Menu:CloseButton(text)
+	return self:AddButton(text or "Close", function()
+		self:Destroy()
+	end)
+end
+
+function Menu:AddCleanup(...)
+	assert(not self.Destroyed, "Menu:AddCleanup on a destroyed menu")
+	for index = 1, select("#", ...) do
+		local object = select(index, ...)
+		if object ~= nil then
+			table.insert(self._cleanup, object)
+		end
+	end
+	return self
+end
+
 function Menu:SetPage(page)
 	if self.Destroyed then
 		return false
@@ -749,8 +798,22 @@ function Menu:Destroy()
 	if self.Destroyed then
 		return
 	end
-	self:DisableVR()
 	self.Destroyed = true
+	self:DisableVR()
+
+	-- Drop every press callback so stale button references go inert.
+	for _, button in ipairs(self._buttons) do
+		button.Callback = nil
+	end
+	self.PreviousElement.Callback = nil
+	self.NextElement.Callback = nil
+
+	-- Dispose anything the user registered before the board itself goes away.
+	for _, object in ipairs(self._cleanup) do
+		disposeCleanup(object)
+	end
+	table.clear(self._cleanup)
+
 	self.Model:Destroy()
 	table.clear(self._buttons)
 	table.clear(self._offsets)
