@@ -31,8 +31,12 @@ CVisual:AddButton("Summon Part", function()
         local char = LocalPlayer.Character
         if char then
             local Part = Instance.new("Part")
+            Part.Parent = workspace
             Part.Name = "X"
             Part.CFrame = workspace.CurrentCamera.CFrame * CFrame.new(3, 0, 0)
+            task.wait(5)
+            Part:Destroy()
         end
+
     end)
 end)
