@@ -2,13 +2,15 @@
 --[[
 	Menu — a world-space, part-based menu board built entirely from code.
 
-	Port of the hand-built `Workspace.Menu` model:
+	Port of the hand-built `Workspace.Menu` model, restyled as a dark,
+	accented panel:
 
-		MenuBase      2 x 3.1 x 0.1 plate
-		NamePart      1.4 x 0.3 x 0.1 title bar, sitting on top of the plate
-		Rounding x2   0.1 x 0.3 x 0.3 wedges that round the shoulders
-		Buttons       1.8 x 0.4 x 0.1, six per page, 0.1 in front of the plate
-		Next/Previous 1.8 x 0.4 x 0.1 page arrows, 1 stud left of the board
+		MenuBase      2.3 x 3.9 x 0.12 dark plate
+		MenuPanel     2.14 x 3.74 face inset with a slim outer border
+		NamePart      2.14 x 0.44 header bar with the title and a red X close
+		HeaderAccent  thin accent line under the header
+		Buttons       1.94 x 0.38, six per page
+		Footer        2.14 x 0.34 bar with < / > page arrows and a page count
 
 	Those are the base dimensions; every board multiplies them by `Scale`
 	(default 0.5, so the default menu is half these numbers).
@@ -26,19 +28,23 @@
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
 
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
-	ButtonOffset, Scale, PlateColor / ButtonColor / TextColor /
-	ActivatedColor (or Colors = { Plate, Button, Text, Activated }),
-	Parent, CFrame, and the old positional colors, plus VR / VRHeight /
-	Haptics / HapticsIntensity / Fingertip / HideControllers. Scale
-	defaults to 0.5; pass 1 for the original size. VR input thresholds:
-	TriggerPressThreshold (0.15), GripPressThreshold (0.30) and
-	ThumbstickDeadzone (0.15).
+	ButtonOffset, Scale, PlateColor / PanelColor / HeaderColor /
+	ButtonColor / TextColor / MutedColor / DividerColor / AccentColor /
+	ActivatedColor / ActivatedTextColor / CloseColor (or a Colors table
+	with the same keys), Parent, CFrame, and the old positional colors,
+	plus VR / VRHeight / Haptics / HapticsIntensity / Fingertip /
+	HideControllers. Scale defaults to 0.5; pass 1 for the full base size.
+	VR input thresholds: TriggerPressThreshold (0.15),
+	GripPressThreshold (0.30) and ThumbstickDeadzone (0.15).
+
+	The header always carries a red X close button; the footer always
+	shows < / > page arrows, greyed out when that direction is unavailable.
 
 		menu:AddCategory("Combat")           -- categories are the main page
 		category:AddButton("Respawn", function() end)
 		category:AddToggle("Auto Parry", true, function(on) end)
 		menu:AddButton("Respawn", function() end)  -- default "Main" category
-		menu:CloseButton("Close")            -- adds a button that destroys the menu
+		menu:CloseButton()                   -- returns the built-in header X
 		menu:AddCleanup(connection, instance) -- extra things to dispose on destroy
 		menu:NextPage() / menu:PrevPage() / menu:SetPage(n)
 		menu:OpenCategory(category) / menu:Back() / menu:GetCategory()
@@ -79,28 +85,47 @@ Menu.Category.__index = Menu.Category
 -- Layout ---------------------------------------------------------------------
 -- Offsets are relative to the plate's center. The board's front faces -Z.
 
-local PLATE_SIZE = Vector3.new(2, 3.1, 0.1)
-local NAME_SIZE = Vector3.new(1.4, 0.3, 0.1)
-local CORNER_SIZE = Vector3.new(0.1, 0.3, 0.3)
-local BUTTON_SIZE = Vector3.new(1.8, 0.4, 0.1)
+local PLATE_SIZE = Vector3.new(2.3, 3.9, 0.12)
+local PANEL_SIZE = Vector3.new(2.14, 3.74, 0.04)
+local HEADER_SIZE = Vector3.new(2.14, 0.44, 0.05)
+local ACCENT_LINE_SIZE = Vector3.new(2, 0.025, 0.03)
+local FOOTER_SIZE = Vector3.new(2.14, 0.34, 0.04)
+local DIVIDER_SIZE = Vector3.new(2, 0.02, 0.03)
 
-local PLATE_HALF_HEIGHT = PLATE_SIZE.Y * 0.5
-local NAME_Y = PLATE_HALF_HEIGHT + NAME_SIZE.Y * 0.5
-local CORNER_X = NAME_SIZE.X * 0.5 + CORNER_SIZE.Z * 0.5
+local BUTTON_SIZE = Vector3.new(1.94, 0.38, 0.08)
+local PAGE_ARROW_SIZE = Vector3.new(0.42, 0.3, 0.08)
+local PAGE_INDICATOR_SIZE = Vector3.new(0.8, 0.28, 0.03)
+local CLOSE_SIZE = Vector3.new(0.34, 0.34, 0.08)
+local BACK_SIZE = Vector3.new(0.48, 0.28, 0.08)
 
-local BUTTON_DEPTH = -0.1
-local PAGE_BUTTON_X = -2
-local PAGE_PREVIOUS_Y = -0.75
-local PAGE_NEXT_Y = -1.25
-local PAGE_BACK_Y = 0.25
+local HEADER_Y = 1.67
+local ACCENT_LINE_Y = 1.43
+local CONTENT_TOP = 1.37
+local PAGE_ARROW_X = 0.84
+local FOOTER_Y = -1.73
+local DIVIDER_Y = -1.53
+local CLOSE_X = -0.86
+local BACK_X = 0.79
 
-local HALF_TURN = math.pi * 0.5
+local PLATE_DEPTH = 0
+local PANEL_DEPTH = -0.075
+local HEADER_DEPTH = -0.09
+local ACCENT_DEPTH = -0.12
+local BUTTON_DEPTH = -0.14
+local CONTROL_DEPTH = -0.16
 
 local DEFAULT_COLORS = {
-	Plate = Color3.fromRGB(91, 93, 105),
-	Button = Color3.fromRGB(99, 95, 98),
-	Text = Color3.fromRGB(255, 255, 255),
-	Activated = Color3.fromRGB(76, 175, 80),
+	Plate = Color3.fromRGB(13, 15, 19),
+	Panel = Color3.fromRGB(22, 25, 32),
+	Header = Color3.fromRGB(27, 31, 40),
+	Button = Color3.fromRGB(35, 41, 54),
+	Text = Color3.fromRGB(232, 234, 240),
+	Muted = Color3.fromRGB(125, 132, 150),
+	Divider = Color3.fromRGB(45, 52, 66),
+	Accent = Color3.fromRGB(207, 171, 105),
+	Activated = Color3.fromRGB(207, 171, 105),
+	ActivatedText = Color3.fromRGB(26, 24, 20),
+	Close = Color3.fromRGB(194, 75, 75),
 }
 
 local DEFAULTS = {
@@ -108,7 +133,7 @@ local DEFAULTS = {
 	Title = "Menu",
 	Scale = 0.5,
 	MaxButtons = 6,
-	ButtonSpacing = 0.5,
+	ButtonSpacing = 0.47,
 	ButtonOffset = 0.1,
 	CategoryName = "Main",
 }
@@ -207,7 +232,8 @@ local function newPart(name, size, color, parent)
 	return part
 end
 
-local function attachText(part, text, textColor)
+local function attachText(part, text, textColor, options)
+	options = options or {}
 	local surface = Instance.new("SurfaceGui")
 	surface.Name = "SurfaceGui"
 	surface.Face = Enum.NormalId.Front
@@ -230,18 +256,56 @@ local function attachText(part, text, textColor)
 	label.Name = "TextLabel"
 	label.BackgroundTransparency = 1
 	label.BorderSizePixel = 0
-	label.Position = UDim2.fromScale(0, 0)
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.DenkOne
+	label.Position = UDim2.fromScale(options.PaddingLeft or 0, 0)
+	label.Size = UDim2.fromScale(
+		math.max(0.01, 1 - (options.PaddingLeft or 0) - (options.PaddingRight or 0)),
+		1
+	)
+	label.Font = options.Font or Enum.Font.GothamMedium
 	label.Text = text
 	label.TextColor3 = textColor
 	label.TextScaled = true
-	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextXAlignment = options.Align or Enum.TextXAlignment.Center
 	label.TextYAlignment = Enum.TextYAlignment.Center
 	label.ZIndex = 1
 	label.Parent = surface
 
 	return label
+end
+
+local function attachAccentBar(surface, color)
+	local bar = Instance.new("Frame")
+	bar.Name = "AccentBar"
+	bar.BackgroundColor3 = color
+	bar.BackgroundTransparency = 0.15
+	bar.BorderSizePixel = 0
+	bar.Position = UDim2.fromScale(0, 0)
+	bar.Size = UDim2.fromScale(0.012, 1)
+	bar.ZIndex = 0
+	bar.Parent = surface
+	return bar
+end
+
+-- Draws a shaft beside the < / > glyph so the footer controls read as arrows.
+local function attachArrowStem(element, pointingLeft)
+	local label = element.Label
+	local stem = Instance.new("Frame")
+	stem.Name = "ArrowStem"
+	stem.BackgroundColor3 = label.TextColor3
+	stem.BorderSizePixel = 0
+	stem.ZIndex = 0
+	if pointingLeft then
+		label.Position = UDim2.fromScale(0.02, 0)
+		label.Size = UDim2.fromScale(0.55, 1)
+		stem.Position = UDim2.fromScale(0.42, 0.465)
+	else
+		label.Position = UDim2.fromScale(0.43, 0)
+		label.Size = UDim2.fromScale(0.55, 1)
+		stem.Position = UDim2.fromScale(0.14, 0.465)
+	end
+	stem.Size = UDim2.fromScale(0.44, 0.07)
+	stem.Parent = label.Parent
+	element.ArrowStem = stem
 end
 
 local function partContainsPoint(part, point, radius)
@@ -381,9 +445,16 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.Title = tostring(config.Title or DEFAULTS.Title)
 	self.MaxButtons = math.max(1, math.floor(config.MaxButtons or DEFAULTS.MaxButtons))
 	self.PlateColor = resolveColor(config, "Plate", DEFAULT_COLORS.Plate)
+	self.PanelColor = resolveColor(config, "Panel", DEFAULT_COLORS.Panel)
+	self.HeaderColor = resolveColor(config, "Header", DEFAULT_COLORS.Header)
 	self.ButtonColor = resolveColor(config, "Button", DEFAULT_COLORS.Button)
 	self.TextColor = resolveColor(config, "Text", DEFAULT_COLORS.Text)
+	self.MutedColor = resolveColor(config, "Muted", DEFAULT_COLORS.Muted)
+	self.DividerColor = resolveColor(config, "Divider", DEFAULT_COLORS.Divider)
+	self.AccentColor = resolveColor(config, "Accent", DEFAULT_COLORS.Accent)
 	self.ActivatedColor = resolveColor(config, "Activated", DEFAULT_COLORS.Activated)
+	self.ActivatedTextColor = resolveColor(config, "ActivatedText", DEFAULT_COLORS.ActivatedText)
+	self.CloseColor = resolveColor(config, "Close", DEFAULT_COLORS.Close)
 
 	self.Scale = math.max(0.05, config.Scale or DEFAULTS.Scale)
 	local scale = self.Scale
@@ -391,16 +462,32 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.ButtonOffset = (config.ButtonOffset or DEFAULTS.ButtonOffset) * scale
 
 	self._plateSize = PLATE_SIZE * scale
-	self._nameSize = NAME_SIZE * scale
-	self._cornerSize = CORNER_SIZE * scale
+	self._panelSize = PANEL_SIZE * scale
+	self._headerSize = HEADER_SIZE * scale
+	self._accentLineSize = ACCENT_LINE_SIZE * scale
+	self._footerSize = FOOTER_SIZE * scale
+	self._dividerSize = DIVIDER_SIZE * scale
 	self._buttonSize = BUTTON_SIZE * scale
-	self._nameY = NAME_Y * scale
-	self._cornerX = CORNER_X * scale
+	self._pageArrowSize = PAGE_ARROW_SIZE * scale
+	self._pageIndicatorSize = PAGE_INDICATOR_SIZE * scale
+	self._closeSize = CLOSE_SIZE * scale
+	self._backSize = BACK_SIZE * scale
+
+	self._headerY = HEADER_Y * scale
+	self._accentLineY = ACCENT_LINE_Y * scale
+	self._contentTop = CONTENT_TOP * scale
+	self._pageArrowX = PAGE_ARROW_X * scale
+	self._footerY = FOOTER_Y * scale
+	self._dividerY = DIVIDER_Y * scale
+	self._closeX = CLOSE_X * scale
+	self._backX = BACK_X * scale
+
+	self._plateDepth = PLATE_DEPTH * scale
+	self._panelDepth = PANEL_DEPTH * scale
+	self._headerDepth = HEADER_DEPTH * scale
+	self._accentDepth = ACCENT_DEPTH * scale
 	self._buttonDepth = BUTTON_DEPTH * scale
-	self._pageButtonX = PAGE_BUTTON_X * scale
-	self._pagePreviousY = PAGE_PREVIOUS_Y * scale
-	self._pageNextY = PAGE_NEXT_Y * scale
-	self._pageBackY = PAGE_BACK_Y * scale
+	self._controlDepth = CONTROL_DEPTH * scale
 
 	self.VR = config.VR ~= false
 	self.VRHeight = config.VRHeight or VR_DEFAULTS.HandHeight
@@ -455,41 +542,78 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.Model:SetAttribute("Hand", self.Hand)
 
 	self.Plate = newPart("MenuBase", self._plateSize, self.PlateColor, self.Model)
-	self:_Place(self.Plate, CFrame.new())
+	self:_Place(self.Plate, CFrame.new(0, 0, self._plateDepth))
 
-	self.NamePart = newPart("NamePart", self._nameSize, self.PlateColor, self.Model)
-	self:_Place(self.NamePart, CFrame.new(0, self._nameY, 0))
-	self.NameLabel = attachText(self.NamePart, self.Title, self.TextColor)
+	self.Panel = newPart("MenuPanel", self._panelSize, self.PanelColor, self.Model)
+	self:_Place(self.Panel, CFrame.new(0, 0, self._panelDepth))
 
-	local roundingRight = newPart("RoundingRight", self._cornerSize, self.PlateColor, self.Model)
-	roundingRight.Shape = Enum.PartType.Wedge
-	self:_Place(roundingRight, CFrame.new(self._cornerX, self._nameY, 0) * CFrame.Angles(0, -HALF_TURN, 0))
-	self.RoundingRight = roundingRight
+	self.NamePart = newPart("NamePart", self._headerSize, self.HeaderColor, self.Model)
+	self:_Place(self.NamePart, CFrame.new(0, self._headerY, self._headerDepth))
+	self.NameLabel = attachText(self.NamePart, self.Title, self.TextColor, {
+		Font = Enum.Font.GothamBold,
+		PaddingLeft = 0.22,
+		PaddingRight = 0.22,
+	})
 
-	local roundingLeft = newPart("RoundingLeft", self._cornerSize, self.PlateColor, self.Model)
-	roundingLeft.Shape = Enum.PartType.Wedge
-	self:_Place(roundingLeft, CFrame.new(-self._cornerX, self._nameY, 0) * CFrame.Angles(0, HALF_TURN, 0))
-	self.RoundingLeft = roundingLeft
+	self.HeaderAccent = newPart("HeaderAccent", self._accentLineSize, self.AccentColor, self.Model)
+	self:_Place(self.HeaderAccent, CFrame.new(0, self._accentLineY, self._accentDepth))
+
+	self.Footer = newPart("MenuFooter", self._footerSize, self.HeaderColor, self.Model)
+	self:_Place(self.Footer, CFrame.new(0, self._footerY, self._headerDepth))
+
+	self.FooterDivider = newPart("FooterDivider", self._dividerSize, self.DividerColor, self.Model)
+	self:_Place(self.FooterDivider, CFrame.new(0, self._dividerY, self._accentDepth))
+
+	self.PageIndicator = newPart("PageIndicator", self._pageIndicatorSize, self.PanelColor, self.Model)
+	self:_Place(self.PageIndicator, CFrame.new(0, self._footerY, self._buttonDepth))
+	self.PageIndicatorLabel = attachText(self.PageIndicator, "1 / 1", self.MutedColor)
+
+	self.CloseElement = self:_AddElement(
+		"Close",
+		"X",
+		function()
+			self:Destroy()
+		end,
+		CFrame.new(self._closeX, self._headerY, self._controlDepth),
+		nil,
+		self._closeSize
+	)
+	self.CloseElement.IsClose = true
+	self.CloseElement.BaseColor = self.CloseColor
+	self.CloseElement.Part.Color = self.CloseColor
+	self.CloseElement.Label.TextColor3 = Color3.fromRGB(255, 246, 246)
+	self.CloseElement.Label.Font = Enum.Font.GothamBold
+	self.CloseElement.AccentBar.Visible = false
 
 	self.PreviousElement = self:_AddElement(
 		"PreviousPage",
-		"Previous Page",
+		"<",
 		function()
 			self:PrevPage()
 		end,
-		CFrame.new(self._pageButtonX, self._pagePreviousY, self._buttonDepth)
+		CFrame.new(self._pageArrowX, self._footerY, self._buttonDepth),
+		nil,
+		self._pageArrowSize
 	)
 	self.PreviousElement.IsPageArrow = true
+	self.PreviousElement.Label.Font = Enum.Font.GothamBold
+	self.PreviousElement.AccentBar.Visible = false
+	attachArrowStem(self.PreviousElement, true)
 
 	self.NextElement = self:_AddElement(
 		"NextPage",
-		"Next Page",
+		">",
 		function()
 			self:NextPage()
 		end,
-		CFrame.new(self._pageButtonX, self._pageNextY, self._buttonDepth)
+		CFrame.new(-self._pageArrowX, self._footerY, self._buttonDepth),
+		nil,
+		self._pageArrowSize
 	)
 	self.NextElement.IsPageArrow = true
+	self.NextElement.Label.Font = Enum.Font.GothamBold
+	self.NextElement.AccentBar.Visible = false
+	attachArrowStem(self.NextElement, false)
 
 	self.BackElement = self:_AddElement(
 		"Back",
@@ -497,9 +621,24 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 		function()
 			self:Back()
 		end,
-		CFrame.new(self._pageButtonX, self._pageBackY, self._buttonDepth)
+		CFrame.new(self._backX, self._headerY, self._controlDepth),
+		nil,
+		self._backSize
 	)
 	self.BackElement.IsBack = true
+	self.BackElement.Label.Font = Enum.Font.GothamBold
+	self.BackElement.Label.TextColor3 = self.AccentColor
+	self.BackElement.AccentBar.Visible = false
+
+	self._boardParts = {
+		self.Plate,
+		self.Panel,
+		self.NamePart,
+		self.HeaderAccent,
+		self.Footer,
+		self.FooterDivider,
+		self.PageIndicator,
+	}
 
 	self:_Reflow()
 	self:PivotTo(config.CFrame or CFrame.identity)
@@ -526,10 +665,10 @@ function Menu:_Place(part, offset)
 end
 
 function Menu:_SlotY(slot)
-	return self._plateSize.Y * 0.5 - self.ButtonOffset - self._buttonSize.Y * 0.5 - (slot - 1) * self.ButtonSpacing
+	return self._contentTop - self.ButtonOffset - self._buttonSize.Y * 0.5 - (slot - 1) * self.ButtonSpacing
 end
 
-function Menu:_AddElement(name, text, callback, offset, class)
+function Menu:_AddElement(name, text, callback, offset, class, size)
 	local element = setmetatable({}, class or Menu.Button)
 	element.Menu = self
 	element.Text = text
@@ -540,9 +679,11 @@ function Menu:_AddElement(name, text, callback, offset, class)
 	element.IsPageArrow = false
 	element._shown = true
 
-	element.Part = newPart(name, self._buttonSize, self.ButtonColor, self.Model)
+	element.Size = size or self._buttonSize
+	element.Part = newPart(name, element.Size, self.ButtonColor, self.Model)
 	element.Label = attachText(element.Part, text, self.TextColor)
 	element.SurfaceGui = element.Label.Parent
+	element.AccentBar = attachAccentBar(element.SurfaceGui, self.AccentColor)
 
 	self:_Place(element.Part, offset)
 	self._elementByPart[element.Part] = element
@@ -632,6 +773,7 @@ function Menu:_Reflow()
 	-- Hide every element first so buttons from other categories, unlisted
 	-- categories and the Back control never linger from a previous layout.
 	self.BackElement:_SetShown(false)
+	self.CloseElement:_SetShown(false)
 	self.PreviousElement:_SetShown(false)
 	self.NextElement:_SetShown(false)
 	for _, category in ipairs(self:_AllCategories()) do
@@ -653,24 +795,34 @@ function Menu:_Reflow()
 		button:_SetShown(self.Visible and button.Page == self.Page and button.Enabled)
 	end
 
+	self.PageIndicatorLabel.Text = string.format("%d / %d", self.Page, self.PageCount)
+
 	if self._activeCategory then
 		self.BackElement:_SetShown(self.Visible and self.BackElement.Enabled)
 	end
 
-	local multiplePages = self.PageCount > 1
-	self.PreviousElement:_SetShown(self.Visible and multiplePages and self.Page > 1 and self.PreviousElement.Enabled)
-	self.NextElement:_SetShown(self.Visible and multiplePages and self.Page < self.PageCount and self.NextElement.Enabled)
+	self.CloseElement:_SetShown(self.Visible and self.CloseElement.Enabled)
+
+	-- Page arrows always sit in the footer; unavailable directions stay
+	-- visible but grey out and stop accepting presses.
+	self.PreviousElement:_SetAvailable(self.Page > 1)
+	self.NextElement:_SetAvailable(self.Page < self.PageCount)
+	self.PreviousElement:_SetShown(self.Visible)
+	self.NextElement:_SetShown(self.Visible)
 end
 
 function Menu:_ApplyBoardVisibility()
 	local shown = self.Visible
-	for _, part in ipairs({ self.Plate, self.NamePart, self.RoundingLeft, self.RoundingRight }) do
+	for _, part in ipairs(self._boardParts) do
 		part.Transparency = shown and 0 or 1
 		part.CanQuery = shown
 		part.CanTouch = shown
 	end
 	if self.NameLabel and self.NameLabel.Parent then
 		self.NameLabel.Parent.Enabled = shown
+	end
+	if self.PageIndicatorLabel and self.PageIndicatorLabel.Parent then
+		self.PageIndicatorLabel.Parent.Enabled = shown
 	end
 end
 
@@ -910,8 +1062,8 @@ function Menu:_GetFingertip()
 	tip.CanQuery = false
 	tip.CanTouch = false
 	tip.CastShadow = false
-	tip.Material = Enum.Material.Neon
-	tip.Color = Color3.fromRGB(255, 255, 255)
+	tip.Material = Enum.Material.SmoothPlastic
+	tip.Color = Color3.fromRGB(245, 246, 250)
 	tip.Transparency = 1
 	tip.Parent = self._parent or Workspace
 
@@ -1099,10 +1251,10 @@ function Menu:ClearButtons()
 	self:_Reflow()
 end
 
-function Menu:CloseButton(text)
-	return self:AddButton(text or "Close", function()
-		self:Destroy()
-	end)
+function Menu:CloseButton()
+	-- The top-right X is built in; this stays as a compatibility alias for
+	-- scripts written before the header close control existed.
+	return self.CloseElement
 end
 
 function Menu:AddCleanup(...)
@@ -1167,10 +1319,13 @@ function Menu:GetElementAtPoint(point, radius)
 	if self._activeCategory and self.BackElement._shown and partContainsPoint(self.BackElement.Part, point, radius) then
 		return self.BackElement
 	end
-	if self.PreviousElement._shown and partContainsPoint(self.PreviousElement.Part, point, radius) then
+	if self.CloseElement._shown and partContainsPoint(self.CloseElement.Part, point, radius) then
+		return self.CloseElement
+	end
+	if self.PreviousElement._shown and self.PreviousElement.Enabled and partContainsPoint(self.PreviousElement.Part, point, radius) then
 		return self.PreviousElement
 	end
-	if self.NextElement._shown and partContainsPoint(self.NextElement.Part, point, radius) then
+	if self.NextElement._shown and self.NextElement.Enabled and partContainsPoint(self.NextElement.Part, point, radius) then
 		return self.NextElement
 	end
 
@@ -1217,6 +1372,7 @@ function Menu:Destroy()
 		end
 	end
 	self.BackElement.Callback = nil
+	self.CloseElement.Callback = nil
 	self.PreviousElement.Callback = nil
 	self.NextElement.Callback = nil
 
@@ -1266,10 +1422,8 @@ function Menu.Category:AddToggle(text, default, callback)
 	return toggle
 end
 
-function Menu.Category:CloseButton(text)
-	return self:AddButton(text or "Close", function()
-		self.Menu:Destroy()
-	end)
+function Menu.Category:CloseButton()
+	return self.Menu:CloseButton()
 end
 
 function Menu.Category:RemoveButton(button)
@@ -1328,16 +1482,38 @@ end
 
 function Menu.Button:_SetShown(shown)
 	self._shown = shown and true or false
+	local interactive = self._shown and self.Enabled
 	self.Part.Transparency = self._shown and 0 or 1
-	self.Part.CanQuery = self._shown
-	self.Part.CanTouch = self._shown
+	self.Part.CanQuery = interactive
+	self.Part.CanTouch = interactive
 	if self.SurfaceGui then
 		self.SurfaceGui.Enabled = self._shown
 	end
 end
 
+-- Page arrows stay on screen in every state; unavailable directions turn
+-- grey and stop accepting presses instead of disappearing.
+function Menu.Button:_SetAvailable(available)
+	self.Enabled = available and true or false
+	if not self.IsPageArrow then
+		return
+	end
+
+	local menu = self.Menu
+	local activeColor = menu.AccentColor:Lerp(menu.PlateColor, 0.78)
+	local inactiveColor = menu.ButtonColor:Lerp(menu.PlateColor, 0.7)
+	self.BaseColor = self.Enabled and activeColor or inactiveColor
+	self.Part.Color = self.BaseColor
+	if self.Label then
+		self.Label.TextColor3 = self.Enabled and menu.AccentColor or menu.MutedColor
+	end
+	if self.ArrowStem then
+		self.ArrowStem.BackgroundColor3 = self.Label.TextColor3
+	end
+end
+
 function Menu.Button:_BaseColor()
-	return self.Menu.ButtonColor
+	return self.BaseColor or self.Menu.ButtonColor
 end
 
 function Menu.Button:_Flash()
@@ -1387,6 +1563,13 @@ end
 function Menu.Toggle:_ApplyColor()
 	if self.Part then
 		self.Part.Color = self:_BaseColor()
+	end
+	if self.Label then
+		self.Label.TextColor3 = self.Value and self.Menu.ActivatedTextColor or self.Menu.TextColor
+	end
+	if self.AccentBar then
+		self.AccentBar.BackgroundColor3 = self.Value and self.Menu.ActivatedTextColor or self.Menu.AccentColor
+		self.AccentBar.BackgroundTransparency = self.Value and 0.1 or 0.15
 	end
 end
 
