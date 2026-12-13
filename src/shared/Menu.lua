@@ -26,16 +26,20 @@
 		Menu.new{ Hand = "Right", Title = "Settings", ... }  -- config style
 
 	The config table accepts Hand, Title, MaxButtons, ButtonSpacing,
-	ButtonOffset, Scale, PlateColor / ButtonColor / TextColor (or
-	Colors = { Plate, Button, Text }), Parent, CFrame, and the old
-	positional colors, plus VR / VRHeight / Haptics / HapticsIntensity /
-	Fingertip / HideControllers. Scale defaults to 0.5; pass 1 for the
-	original size.
+	ButtonOffset, Scale, PlateColor / ButtonColor / TextColor /
+	ActivatedColor (or Colors = { Plate, Button, Text, Activated }),
+	Parent, CFrame, and the old positional colors, plus VR / VRHeight /
+	Haptics / HapticsIntensity / Fingertip / HideControllers. Scale
+	defaults to 0.5; pass 1 for the original size.
 
-		menu:AddButton("Respawn", function(button) end)
+		menu:AddCategory("Combat")           -- categories are the main page
+		category:AddButton("Respawn", function() end)
+		category:AddToggle("Auto Parry", true, function(on) end)
+		menu:AddButton("Respawn", function() end)  -- default "Main" category
 		menu:CloseButton("Close")            -- adds a button that destroys the menu
 		menu:AddCleanup(connection, instance) -- extra things to dispose on destroy
 		menu:NextPage() / menu:PrevPage() / menu:SetPage(n)
+		menu:OpenCategory(category) / menu:Back() / menu:GetCategory()
 		menu:PivotTo(cframe)                 -- move the whole board
 		menu:GetElementAtPoint(point, radius)
 		menu:ActivateAtPoint(point, radius)
@@ -58,6 +62,12 @@ Menu.__index = Menu
 Menu.Button = {}
 Menu.Button.__index = Menu.Button
 
+Menu.Toggle = setmetatable({}, { __index = Menu.Button })
+Menu.Toggle.__index = Menu.Toggle
+
+Menu.Category = {}
+Menu.Category.__index = Menu.Category
+
 -- Layout ---------------------------------------------------------------------
 -- Offsets are relative to the plate's center. The board's front faces -Z.
 
@@ -74,6 +84,7 @@ local BUTTON_DEPTH = -0.1
 local PAGE_BUTTON_X = -2
 local PAGE_PREVIOUS_Y = -0.75
 local PAGE_NEXT_Y = -1.25
+local PAGE_BACK_Y = 0.25
 
 local HALF_TURN = math.pi * 0.5
 
@@ -81,6 +92,7 @@ local DEFAULT_COLORS = {
 	Plate = Color3.fromRGB(91, 93, 105),
 	Button = Color3.fromRGB(99, 95, 98),
 	Text = Color3.fromRGB(255, 255, 255),
+	Activated = Color3.fromRGB(76, 175, 80),
 }
 
 local DEFAULTS = {
@@ -90,6 +102,7 @@ local DEFAULTS = {
 	MaxButtons = 6,
 	ButtonSpacing = 0.5,
 	ButtonOffset = 0.1,
+	CategoryName = "Main",
 }
 
 local VR_DEFAULTS = {
@@ -287,6 +300,7 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self.PlateColor = resolveColor(config, "Plate", DEFAULT_COLORS.Plate)
 	self.ButtonColor = resolveColor(config, "Button", DEFAULT_COLORS.Button)
 	self.TextColor = resolveColor(config, "Text", DEFAULT_COLORS.Text)
+	self.ActivatedColor = resolveColor(config, "Activated", DEFAULT_COLORS.Activated)
 
 	self.Scale = math.max(0.05, config.Scale or DEFAULTS.Scale)
 	local scale = self.Scale
@@ -303,6 +317,7 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self._pageButtonX = PAGE_BUTTON_X * scale
 	self._pagePreviousY = PAGE_PREVIOUS_Y * scale
 	self._pageNextY = PAGE_NEXT_Y * scale
+	self._pageBackY = PAGE_BACK_Y * scale
 
 	self.VR = config.VR ~= false
 	self.VRHeight = config.VRHeight or VR_DEFAULTS.HandHeight
@@ -321,13 +336,16 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	self._vrConnection = nil
 	self._fingertip = nil
 	self._hovering = nil
+	self._pressCooldown = 0
 
 	self.Pivot = CFrame.identity
 	self.Page = 1
 	self.PageCount = 1
 	self.Destroyed = false
 
-	self._buttons = {}
+	self._categories = {}
+	self._defaultCategory = nil
+	self._activeCategory = nil
 	self._offsets = {}
 	self._elementByPart = {}
 	self._cleanup = {}
@@ -373,6 +391,16 @@ function Menu.new(handOrConfig, plateColor, buttonColor, textColor)
 	)
 	self.NextElement.IsPageArrow = true
 
+	self.BackElement = self:_AddElement(
+		"Back",
+		"Back",
+		function()
+			self:Back()
+		end,
+		CFrame.new(self._pageButtonX, self._pageBackY, self._buttonDepth)
+	)
+	self.BackElement.IsBack = true
+
 	self:_Reflow()
 	self:PivotTo(config.CFrame or CFrame.identity)
 
@@ -401,8 +429,8 @@ function Menu:_SlotY(slot)
 	return self._plateSize.Y * 0.5 - self.ButtonOffset - self._buttonSize.Y * 0.5 - (slot - 1) * self.ButtonSpacing
 end
 
-function Menu:_AddElement(name, text, callback, offset)
-	local element = setmetatable({}, Menu.Button)
+function Menu:_AddElement(name, text, callback, offset, class)
+	local element = setmetatable({}, class or Menu.Button)
 	element.Menu = self
 	element.Text = text
 	element.Callback = callback
@@ -422,16 +450,111 @@ function Menu:_AddElement(name, text, callback, offset)
 	return element
 end
 
+function Menu:_CreateCategory(name, isDefault)
+	local category = setmetatable({}, Menu.Category)
+	category.Menu = self
+	category.Name = tostring(name or DEFAULTS.CategoryName)
+	category.Buttons = {}
+	category.IsDefault = isDefault and true or false
+
+	category.Element = self:_AddElement(
+		"Category - " .. category.Name,
+		category.Name,
+		function()
+			self:OpenCategory(category)
+		end,
+		CFrame.new()
+	)
+	category.Element.IsCategory = true
+	category.Element.Category = category
+	category.Element:_SetShown(false)
+
+	if isDefault then
+		self._defaultCategory = category
+	else
+		table.insert(self._categories, category)
+	end
+
+	return category
+end
+
+function Menu:_GetDefaultCategory()
+	if not self._defaultCategory then
+		self:_CreateCategory(DEFAULTS.CategoryName, true)
+	end
+	return self._defaultCategory
+end
+
+function Menu:_AllCategories()
+	local categories = {}
+	if self._defaultCategory then
+		table.insert(categories, self._defaultCategory)
+	end
+	for _, category in ipairs(self._categories) do
+		table.insert(categories, category)
+	end
+	return categories
+end
+
+function Menu:_ListedCategories()
+	local categories = {}
+	if self._defaultCategory and #self._defaultCategory.Buttons > 0 then
+		table.insert(categories, self._defaultCategory)
+	end
+	for _, category in ipairs(self._categories) do
+		table.insert(categories, category)
+	end
+	return categories
+end
+
+function Menu:_CurrentButtons()
+	if self._activeCategory then
+		return self._activeCategory.Buttons
+	end
+
+	-- With no explicit categories the default category is the whole menu,
+	-- which keeps menus written before categories existed working as before.
+	if #self._categories > 0 then
+		local elements = {}
+		for _, category in ipairs(self:_ListedCategories()) do
+			table.insert(elements, category.Element)
+		end
+		return elements
+	end
+
+	if self._defaultCategory then
+		return self._defaultCategory.Buttons
+	end
+	return {}
+end
+
 function Menu:_Reflow()
-	local count = #self._buttons
+	-- Hide every element first so buttons from other categories, unlisted
+	-- categories and the Back control never linger from a previous layout.
+	self.BackElement:_SetShown(false)
+	self.PreviousElement:_SetShown(false)
+	self.NextElement:_SetShown(false)
+	for _, category in ipairs(self:_AllCategories()) do
+		category.Element:_SetShown(false)
+		for _, button in ipairs(category.Buttons) do
+			button:_SetShown(false)
+		end
+	end
+
+	local buttons = self:_CurrentButtons()
+	local count = #buttons
 	self.PageCount = math.max(1, math.ceil(count / self.MaxButtons))
 	self.Page = math.clamp(self.Page, 1, self.PageCount)
 
-	for index, button in ipairs(self._buttons) do
+	for index, button in ipairs(buttons) do
 		button.Page = math.ceil(index / self.MaxButtons)
 		button.Slot = ((index - 1) % self.MaxButtons) + 1
 		self:_Place(button.Part, CFrame.new(0, self:_SlotY(button.Slot), self._buttonDepth))
 		button:_SetShown(self.Visible and button.Page == self.Page and button.Enabled)
+	end
+
+	if self._activeCategory then
+		self.BackElement:_SetShown(self.Visible and self.BackElement.Enabled)
 	end
 
 	local multiplePages = self.PageCount > 1
@@ -636,8 +759,13 @@ function Menu:_UpdateVR()
 	end
 
 	local element = self:GetElementAtPoint(tip, self.FingertipRadius)
-	if element and element ~= self._hovering and element:Press() then
+	if element and element ~= self._hovering
+		and os.clock() >= self._pressCooldown
+		and element:Press() then
 		self:_Pulse()
+		-- Category, Back and page presses swap the layout under the fingertip;
+		-- hold off long enough that the next frame cannot press the new button.
+		self._pressCooldown = os.clock() + 0.25
 	end
 	self._hovering = element
 end
@@ -658,25 +786,78 @@ function Menu:GetPivot()
 	return self.Pivot
 end
 
+-- Categories -----------------------------------------------------------------
+
+function Menu:AddCategory(name)
+	assert(not self.Destroyed, "Menu:AddCategory on a destroyed menu")
+	local category = self:_CreateCategory(name or "Category", false)
+	self:_Reflow()
+	return category
+end
+
+function Menu:OpenCategory(categoryOrName)
+	if self.Destroyed then
+		return false
+	end
+	if categoryOrName == nil then
+		return self:Back()
+	end
+
+	local category = categoryOrName
+	if type(category) == "string" then
+		category = nil
+		for _, candidate in ipairs(self:_ListedCategories()) do
+			if candidate.Name == categoryOrName then
+				category = candidate
+				break
+			end
+		end
+	end
+
+	if type(category) ~= "table" or category.Menu ~= self then
+		return false
+	end
+	if category == self._activeCategory then
+		return false
+	end
+
+	self._activeCategory = category
+	self.Page = 1
+	self:_Reflow()
+	return true
+end
+
+function Menu:Back()
+	if self.Destroyed or not self._activeCategory then
+		return false
+	end
+	self._activeCategory = nil
+	self.Page = 1
+	self:_Reflow()
+	return true
+end
+
+function Menu:GetCategory()
+	return self._activeCategory
+end
+
+function Menu:GetCategories()
+	return self:_ListedCategories()
+end
+
 function Menu:AddButton(text, callback)
 	assert(not self.Destroyed, "Menu:AddButton on a destroyed menu")
-	text = tostring(text)
+	return self:_GetDefaultCategory():AddButton(text, callback)
+end
 
-	local button = self:_AddElement("Btn - " .. text, text, callback, CFrame.new())
-	table.insert(self._buttons, button)
-	self:_Reflow()
-
-	return button
+function Menu:AddToggle(text, default, callback)
+	assert(not self.Destroyed, "Menu:AddToggle on a destroyed menu")
+	return self:_GetDefaultCategory():AddToggle(text, default, callback)
 end
 
 function Menu:RemoveButton(button)
-	for index, candidate in ipairs(self._buttons) do
-		if candidate == button then
-			table.remove(self._buttons, index)
-			self._offsets[button.Part] = nil
-			self._elementByPart[button.Part] = nil
-			button.Part:Destroy()
-			self:_Reflow()
+	for _, category in ipairs(self:_AllCategories()) do
+		if category:RemoveButton(button) then
 			return true
 		end
 	end
@@ -684,12 +865,9 @@ function Menu:RemoveButton(button)
 end
 
 function Menu:ClearButtons()
-	for _, button in ipairs(self._buttons) do
-		self._offsets[button.Part] = nil
-		self._elementByPart[button.Part] = nil
-		button.Part:Destroy()
+	for _, category in ipairs(self:_AllCategories()) do
+		category:ClearButtons()
 	end
-	self._buttons = {}
 	self.Page = 1
 	self:_Reflow()
 end
@@ -753,12 +931,15 @@ function Menu:GetElementAtPoint(point, radius)
 	end
 	radius = radius or 0
 
-	for _, button in ipairs(self._buttons) do
+	for _, button in ipairs(self:_CurrentButtons()) do
 		if button._shown and partContainsPoint(button.Part, point, radius) then
 			return button
 		end
 	end
 
+	if self._activeCategory and self.BackElement._shown and partContainsPoint(self.BackElement.Part, point, radius) then
+		return self.BackElement
+	end
 	if self.PreviousElement._shown and partContainsPoint(self.PreviousElement.Part, point, radius) then
 		return self.PreviousElement
 	end
@@ -802,9 +983,13 @@ function Menu:Destroy()
 	self:DisableVR()
 
 	-- Drop every press callback so stale button references go inert.
-	for _, button in ipairs(self._buttons) do
-		button.Callback = nil
+	for _, category in ipairs(self:_AllCategories()) do
+		category.Element.Callback = nil
+		for _, button in ipairs(category.Buttons) do
+			button.Callback = nil
+		end
 	end
+	self.BackElement.Callback = nil
 	self.PreviousElement.Callback = nil
 	self.NextElement.Callback = nil
 
@@ -815,9 +1000,83 @@ function Menu:Destroy()
 	table.clear(self._cleanup)
 
 	self.Model:Destroy()
-	table.clear(self._buttons)
+	table.clear(self._categories)
+	self._defaultCategory = nil
+	self._activeCategory = nil
 	table.clear(self._offsets)
 	table.clear(self._elementByPart)
+end
+
+-- Category -------------------------------------------------------------------
+
+function Menu.Category:AddButton(text, callback)
+	assert(not self.Menu.Destroyed, "Menu.Category:AddButton on a destroyed menu")
+	text = tostring(text)
+
+	local button = self.Menu:_AddElement("Btn - " .. text, text, callback, CFrame.new())
+	button.Category = self
+	table.insert(self.Buttons, button)
+	self.Menu:_Reflow()
+
+	return button
+end
+
+function Menu.Category:AddToggle(text, default, callback)
+	assert(not self.Menu.Destroyed, "Menu.Category:AddToggle on a destroyed menu")
+	if type(default) == "function" and callback == nil then
+		callback = default
+		default = false
+	end
+	text = tostring(text)
+
+	local toggle = self.Menu:_AddElement("Toggle - " .. text, text, callback, CFrame.new(), Menu.Toggle)
+	toggle.Category = self
+	toggle.Value = default == true
+	toggle:_ApplyColor()
+	table.insert(self.Buttons, toggle)
+	self.Menu:_Reflow()
+
+	return toggle
+end
+
+function Menu.Category:CloseButton(text)
+	return self:AddButton(text or "Close", function()
+		self.Menu:Destroy()
+	end)
+end
+
+function Menu.Category:RemoveButton(button)
+	for index, candidate in ipairs(self.Buttons) do
+		if candidate == button then
+			table.remove(self.Buttons, index)
+			self.Menu._offsets[button.Part] = nil
+			self.Menu._elementByPart[button.Part] = nil
+			button.Callback = nil
+			button.Part:Destroy()
+			self.Menu:_Reflow()
+			return true
+		end
+	end
+	return false
+end
+
+function Menu.Category:ClearButtons()
+	for _, button in ipairs(self.Buttons) do
+		self.Menu._offsets[button.Part] = nil
+		self.Menu._elementByPart[button.Part] = nil
+		button.Callback = nil
+		button.Part:Destroy()
+	end
+	table.clear(self.Buttons)
+	self.Menu:_Reflow()
+end
+
+function Menu.Category:GetName()
+	return self.Name
+end
+
+function Menu.Category:GetButtons()
+	return self.Buttons
 end
 
 -- Button ---------------------------------------------------------------------
@@ -850,8 +1109,12 @@ function Menu.Button:_SetShown(shown)
 	end
 end
 
+function Menu.Button:_BaseColor()
+	return self.Menu.ButtonColor
+end
+
 function Menu.Button:_Flash()
-	local base = self.Menu.ButtonColor
+	local base = self:_BaseColor()
 	local highlight = base:Lerp(Color3.new(1, 1, 1), 0.35)
 
 	TweenService:Create(self.Part, TweenInfo.new(0.06), { Color = highlight }):Play()
@@ -875,6 +1138,69 @@ function Menu.Button:Press()
 			warn("[Menu] " .. self.Part.Name .. " callback failed: " .. tostring(err))
 		end
 	end
+
+	return true
+end
+
+-- Toggle ---------------------------------------------------------------------
+
+function Menu.Toggle:SetText(text)
+	text = tostring(text)
+	self.Text = text
+	self.Part.Name = "Toggle - " .. text
+	if self.Label then
+		self.Label.Text = text
+	end
+end
+
+function Menu.Toggle:_BaseColor()
+	return self.Value and self.Menu.ActivatedColor or self.Menu.ButtonColor
+end
+
+function Menu.Toggle:_ApplyColor()
+	if self.Part then
+		self.Part.Color = self:_BaseColor()
+	end
+end
+
+function Menu.Toggle:GetValue()
+	return self.Value
+end
+
+function Menu.Toggle:_FireCallback()
+	if not self.Callback then
+		return
+	end
+	local ok, err = pcall(self.Callback, self.Value, self)
+	if not ok then
+		warn("[Menu] " .. self.Part.Name .. " toggle callback failed: " .. tostring(err))
+	end
+end
+
+function Menu.Toggle:SetValue(value, silent)
+	value = value ~= false
+	local changed = self.Value ~= value
+	self.Value = value
+	self:_ApplyColor()
+	if changed and not silent then
+		self:_FireCallback()
+	end
+	return changed
+end
+
+function Menu.Toggle:Toggle(silent)
+	return self:SetValue(not self.Value, silent)
+end
+
+function Menu.Toggle:Press()
+	if self.Menu.Destroyed or not self._shown or not self.Enabled then
+		return false
+	end
+
+	self.Value = not self.Value
+	self:_ApplyColor()
+	self:_Flash()
+	self:_FireCallback()
 
 	return true
 end

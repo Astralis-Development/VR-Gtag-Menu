@@ -34,8 +34,12 @@ local menu = Menu.new({
     Parent = workspace,
 })
 
-menu:AddButton("Respawn", function(button)
+local combat = menu:AddCategory("Combat")
+combat:AddButton("Respawn", function(button)
     print("respawn", button.Text)
+end)
+combat:AddToggle("Auto Parry", false, function(enabled)
+    print("auto parry", enabled)
 end)
 
 menu:PivotTo(CFrame.new(0, 5, -10))   -- plate center; board front faces -Z
@@ -56,7 +60,8 @@ Menu.new{
     PlateColor = Color3.fromRGB(91, 93, 105),
     ButtonColor = Color3.fromRGB(99, 95, 98),
     TextColor = Color3.fromRGB(255, 255, 255),
-    -- or Colors = { Plate = ..., Button = ..., Text = ... }
+    ActivatedColor = Color3.fromRGB(76, 175, 80), -- toggles while on
+    -- or Colors = { Plate = ..., Button = ..., Text = ..., Activated = ... }
 
     Parent = workspace,            -- default workspace; false keeps it detached
     CFrame = CFrame.identity,      -- initial placement
@@ -80,18 +85,27 @@ Menu.new("right", plateColor, buttonColor, textColor)
 
 | Call | Result |
 | --- | --- |
-| `menu:AddButton(text, callback?)` | Adds a button on the next free slot, returns it |
+| `menu:AddButton(text, callback?)` | Adds a button to the default `"Main"` category, returns it |
+| `menu:AddToggle(text, default?, callback?)` | Adds a toggle to the default `"Main"` category |
+| `menu:AddCategory(name)` | Creates a category page and returns it; categories populate the main page |
+| `menu:OpenCategory(categoryOrName)` / `menu:Back()` | Enters a category or returns to the category list |
+| `menu:GetCategory()` / `menu:GetCategories()` | Active category (nil on the main page) / listed categories |
+| `category:AddButton(text, callback?)` | Adds a button to that category |
+| `category:AddToggle(text, default?, callback?)` | Adds a toggle to that category |
+| `category:CloseButton(text?)` | Adds a close button inside that category |
+| `category:RemoveButton(button)` / `category:ClearButtons()` | Removes that category's buttons |
 | `button:Press()` | Flashes, then runs `callback(button)` under `pcall` |
 | `button:SetText(text)` | Updates the label and part name |
 | `button:SetEnabled(bool)` | Shows or hides it from its page |
-| `menu:RemoveButton(button)` / `menu:ClearButtons()` | Removes buttons and reflows |
+| `toggle:GetValue()` / `toggle:SetValue(bool, silent?)` / `toggle:Toggle(silent?)` | Reads or changes the state; the callback runs unless `silent` |
+| `menu:RemoveButton(button)` / `menu:ClearButtons()` | Removes buttons from every category and reflows |
 | `menu:CloseButton(text?)` | Adds a button (default `"Close"`) that calls `menu:Destroy()` |
 | `menu:AddCleanup(...)` | Registers objects to dispose in `menu:Destroy()` — connections are disconnected, instances destroyed, functions called, threads cancelled |
 | `menu:NextPage()` / `menu:PrevPage()` / `menu:SetPage(n)` | Paging, returns whether the page changed |
 | `menu:GetPage()` / `menu:GetPageCount()` | Current page state |
 | `menu:SetTitle(text)` | Updates the title bar |
 | `menu:PivotTo(cframe)` / `menu:GetPivot()` | Moves the whole board |
-| `menu:GetElementAtPoint(point, radius?)` | Button or arrow containing a world point |
+| `menu:GetElementAtPoint(point, radius?)` | Interactive element (button, category, Back or arrow) containing a world point |
 | `menu:ActivateAtPoint(point, radius?)` | Same, and presses it |
 | `menu:Raycast(origin, direction, distance?)` | First interactive element along a ray |
 | `menu:EnableVR()` / `menu:DisableVR()` | Turns the hand tracking on or off (auto on with a headset) |
@@ -102,13 +116,39 @@ Menu.new("right", plateColor, buttonColor, textColor)
 `menu.Model` is the generated `Model`; `menu.Plate`, `menu.NamePart` and
 `menu.NameLabel` are exposed for customisation.
 
+### Categories and toggles
+
+`menu:AddCategory(name)` creates a category and puts it on the main page. Once
+there is at least one category, the main page lists the categories as buttons;
+opening one shows its buttons plus a **Back** button in the left column. Calling
+`menu:AddButton` / `menu:AddToggle` without a category uses the default `"Main"`
+category, and a menu with no explicit categories shows that category's buttons
+directly — menus written before categories existed keep working.
+
+```lua
+local combat = menu:AddCategory("Combat")
+combat:AddButton("Respawn", function() ... end)
+
+local autoParry = combat:AddToggle("Auto Parry", false, function(enabled)
+    print("auto parry", enabled)
+end)
+
+combat:CloseButton()          -- close from inside the category
+autoParry:SetValue(true, true) -- update without firing the callback
+```
+
+Toggles use `ButtonColor` while off and `ActivatedColor` while on. `AddToggle`
+takes `(text, default?, callback?)`; the callback receives `(enabled, toggle)`.
+`toggle:SetValue(value, silent?)` updates the state silently when `silent` is
+true, and `toggle:Toggle(silent?)` flips it.
+
 ### Closing and cleanup
 
-`menu:CloseButton()` appends a normal button (page-aware, like `AddButton`)
-that calls `menu:Destroy()` when pressed. `menu:AddCleanup(...)` accepts any mix
-of `RBXScriptConnection`s, `Instance`s, functions and threads, and `Destroy`
-disconnects, destroys, calls or cancels each of them after clearing every
-button callback.
+`menu:CloseButton()` appends a normal button (page-aware, like `AddButton`) to
+the default `"Main"` category that calls `menu:Destroy()` when pressed.
+`menu:AddCleanup(...)` accepts any mix of `RBXScriptConnection`s, `Instance`s,
+functions and threads, and `Destroy` disconnects, destroys, calls or cancels
+each of them after clearing every button callback.
 
 ```lua
 local connection = someEvent:Connect(handler)
@@ -156,6 +196,7 @@ original `Workspace.Menu` dimensions (2 × 3.1 plate, 1.8 × 0.4 buttons).
 | Buttons | 0.9 × 0.2 × 0.05 | first `0, 0.625, -0.05`, step `-0.25` on Y | `99, 95, 98` |
 | `PreviousPage` | 0.9 × 0.2 × 0.05 | `-1, -0.375, -0.05` | `99, 95, 98` |
 | `NextPage` | 0.9 × 0.2 × 0.05 | `-1, -0.625, -0.05` | `99, 95, 98` |
+| `Back` (inside a category) | 0.9 × 0.2 × 0.05 | `-1, 0.125, -0.05` | `99, 95, 98` |
 
 Each part gets a `SurfaceGui` on `Front` with a `DenkOne` `TextLabel`
 (`TextScaled`). The canvas uses `FixedSize` sizing with a 1024-pixel long edge
@@ -169,6 +210,8 @@ like every other dimension, so they are multiplied by `Scale` too.
 
 `MenuDemo` only builds the sample menu: `Hand = "Left"`, title `"Questie"`, and
 seven test buttons (six on page 1, one on page 2). VR comes from the library.
+It never calls `AddCategory`, so its buttons are shown directly instead of
+behind a category button.
 
 Without a headset the demo parks the board 2.5 studs in front of the camera;
 left click presses buttons via `camera:ScreenPointToRay` and `Menu:Raycast`.
